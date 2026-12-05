@@ -16,7 +16,7 @@
     '<div class="wrap">' +
       '<h3>Local Exec Mini</h3>' +
       '<div class="row"><label for="bridge-host">本地接口地址</label>' +
-      '<input id="bridge-host" value="http://127.0.0.1:59997" spellcheck="false">' +
+      '<input id="bridge-host" value="" spellcheck="false">' +
       '<div class="presets"><button class="alt" id="bridge-local" type="button">本机浏览器 · 127.0.0.1</button>' +
       '<button class="alt" id="bridge-mumu" type="button">MuMu · 10.0.2.2</button></div>' +
       '<div class="muted">可直接修改主机、IP 或端口。接口路径固定为 /v1/taskmanager/exec。</div></div>' +
@@ -29,6 +29,10 @@
 
   var hostInput = document.getElementById("bridge-host");
   var commandInput = document.getElementById("bridge-command");
+  // MuMu's Android browser reaches the host through its emulator host alias.
+  hostInput.value = /Android/i.test(navigator.userAgent)
+    ? "http://10.0.2.2:59997"
+    : "http://127.0.0.1:59997";
   var runButton = document.getElementById("bridge-run");
   var output = document.getElementById("bridge-output");
 
