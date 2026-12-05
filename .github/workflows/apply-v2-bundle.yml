@@ -44,7 +44,6 @@ jobs:
         shell: bash
         run: |
           rm -f bundle-v2.part-*
-          rm -f .github/workflows/apply-v2-bundle.yml
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
