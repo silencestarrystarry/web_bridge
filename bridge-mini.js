@@ -29,10 +29,9 @@
 
   var hostInput = document.getElementById("bridge-host");
   var commandInput = document.getElementById("bridge-command");
-  // MuMu's Android browser reaches the host through its emulator host alias.
-  hostInput.value = /Android/i.test(navigator.userAgent)
-    ? "http://10.0.2.2:59997"
-    : "http://127.0.0.1:59997";
+  // Default to the MuMu host alias for the current emulator test.
+  // Desktop browsers can switch with the "本机浏览器" preset.
+  hostInput.value = "http://10.0.2.2:59997";
   var runButton = document.getElementById("bridge-run");
   var output = document.getElementById("bridge-output");
 
