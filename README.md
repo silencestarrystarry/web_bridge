@@ -4,26 +4,16 @@
 
 ## 当前接口
 
-使用已经验证成功的同步接口，不使用 async_exec：
+使用已经验证成功的同步执行接口，不使用 async_exec：
 
 - Method: POST
-- URL: `/v1/taskmanager/exec?shell=ps&output=json`
+- Path: `/v1/taskmanager/exec`
+- Query: `shell=ps&output=json`
 - Content-Type: `text/plain`
 - Body: PowerShell 命令原文
 - Response: JSON，显示 `body` 和 `ret`
 
-## 本地接口地址
-
-页面允许直接修改接口地址，并提供两个快捷预设：
-
-| 使用场景 | 默认地址 |
-|---|---|
-| 主机上的浏览器 | `http://127.0.0.1:59997` |
-| MuMu 模拟器 | `http://10.0.2.2:59997` |
-
-也可以自行修改 IP、主机名和端口。接口路径固定追加为 `/v1/taskmanager/exec`。
-
-注意：`127.0.0.1` 始终指当前运行浏览器的设备自身；MuMu 通过 `10.0.2.2` 访问宿主机回环地址。两种入口是否可达，取决于本地服务监听方式、模拟器网络和防火墙设置。
+本地接口基地址由运行环境决定，可在页面中自行配置。README 不记录本地 IP、主机名或端口。
 
 ## GitHub + jsDelivr
 
@@ -43,12 +33,12 @@ CDN 地址：
 
 ## Web Maker 最小嵌入
 
-HTML 参数只放骨架：
+HTML 参数只放固定骨架：
 
 ```html
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<div id="app">正在加载 Local Exec Mini...</div>
+<div id="app">Loading...</div>
 ```
 
 JS 参数只放远程加载器：
@@ -64,7 +54,7 @@ s.onerror = function () {
 document.head.appendChild(s);
 ```
 
-也可以直接打开仓库中的 `index.html`（该文件同样加载固定版本的 jsDelivr 脚本并校验 SRI）。
+也可以直接打开仓库中的 `index.html`。该文件加载固定版本的 jsDelivr 脚本并校验 SRI。
 
 ## 更新方式
 
@@ -72,12 +62,12 @@ document.head.appendChild(s);
 2. 提交到 GitHub。
 3. 获取新 Commit SHA。
 4. 计算新脚本的 SHA-384 SRI。
-5. 将 Web Maker 加载器中的 `@旧SHA` 和 `integrity` 替换为新值。
+5. 将 Web Maker 加载器和 `index.html` 中的版本 SHA、SRI 更新为新值。
 
-固定 SHA 可避免 CDN 的 `@main` 随分支更新而变化；SRI 用于校验下载到的脚本内容。
+固定 SHA 可避免 CDN 的可变分支引用随更新而变化；SRI 用于校验下载到的脚本内容。
 
 ## 安全
 
-该页面会把用户输入的命令发送给本地 PowerShell 执行接口。执行前会弹出确认框。不要在不可信网站中加载该脚本，不要把任何访问令牌或密码放入公开仓库。
+该页面会把用户输入的命令发送给本地 PowerShell 执行接口。执行前会弹出确认框。不要在不可信网页中加载该脚本，不要把访问令牌、密码或其他秘密放入公开仓库。
 
-CORS 不是鉴权机制。如果本地接口没有认证，任何能够访问该端口的网页都可能尝试发起请求。建议本地服务增加配对认证、限制允许来源，并限制监听范围；不要将高权限执行接口暴露到公网。
+CORS 不是鉴权机制。如果本地接口没有认证，其他网页也可能尝试向它发起请求。建议本地服务增加配对认证、限制允许来源，并限制监听范围；不要将高权限执行接口暴露到公网。
