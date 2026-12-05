@@ -15,25 +15,9 @@
 
 本地接口基地址由运行环境决定，可在页面中自行配置。README 不记录本地 IP、主机名或端口。
 
-## GitHub + jsDelivr
+## 固定 Web Maker 参数
 
-仓库：<https://github.com/silencestarrystarry/web_bridge>
-
-前端脚本固定版本（Commit SHA）：
-
-`b10e937b5a8966a8dde088ec922b60c361eda380`
-
-CDN 地址：
-
-<https://cdn.jsdelivr.net/gh/silencestarrystarry/web_bridge@b10e937b5a8966a8dde088ec922b60c361eda380/bridge-mini.js>
-
-脚本 SRI：
-
-`sha384-cQLIO0I7U1TaHldbtR3XCMHk3vKHZ+RFjUxGaFunxgL3DkomCKHecbcGec6smMkh`
-
-## Web Maker 最小嵌入
-
-HTML 参数只放固定骨架：
+HTML 参数永久固定为以下内容，不放版本号、IP、端口、配置或其他动态值：
 
 ```html
 <meta charset="utf-8">
@@ -41,30 +25,37 @@ HTML 参数只放固定骨架：
 <div id="app">Loading...</div>
 ```
 
-JS 参数只放远程加载器：
+JS 参数也使用固定加载器，只从 GitHub 主分支加载应用文件：
 
 ```javascript
 var s = document.createElement("script");
-s.src = "https://cdn.jsdelivr.net/gh/silencestarrystarry/web_bridge@b10e937b5a8966a8dde088ec922b60c361eda380/bridge-mini.js";
-s.integrity = "sha384-cQLIO0I7U1TaHldbtR3XCMHk3vKHZ+RFjUxGaFunxgL3DkomCKHecbcGec6smMkh";
-s.crossOrigin = "anonymous";
+s.src = "https://cdn.jsdelivr.net/gh/silencestarrystarry/web_bridge@main/bridge-mini.js";
 s.onerror = function () {
   document.getElementById("app").textContent = "加载失败：请检查 jsDelivr 网络连接";
 };
 document.head.appendChild(s);
 ```
 
-也可以直接打开仓库中的 `index.html`。该文件加载固定版本的 jsDelivr 脚本并校验 SRI。
+HTML 骨架参数和 JS 加载器参数都不随应用版本更新而改变。以后只需更新仓库中的 `bridge-mini.js`，Web Maker 原始链接和它生成的短链接都不需要更换。
+
+加载器使用可变的 `@main` 分支，因此不固定 SRI；这是为了让远程应用更新时不必修改启动 URL。只应从自己控制的仓库加载代码，并审查每次提交。
+
+## GitHub + jsDelivr
+
+仓库：<https://github.com/silencestarrystarry/web_bridge>
+
+稳定 CDN 地址：
+
+<https://cdn.jsdelivr.net/gh/silencestarrystarry/web_bridge@main/bridge-mini.js>
+
+仓库中的 `index.html` 也使用同一稳定地址。
 
 ## 更新方式
 
-1. 修改 `bridge-mini.js`。
-2. 提交到 GitHub。
-3. 获取新 Commit SHA。
-4. 计算新脚本的 SHA-384 SRI。
-5. 将 Web Maker 加载器和 `index.html` 中的版本 SHA、SRI 更新为新值。
-
-固定 SHA 可避免 CDN 的可变分支引用随更新而变化；SRI 用于校验下载到的脚本内容。
+1. 只修改 `bridge-mini.js`。
+2. 提交到 GitHub 的 `main` 分支。
+3. 等待 jsDelivr 更新缓存；如需立即刷新，可使用 jsDelivr 官方 purge 功能。
+4. 不修改 Web Maker 的 HTML 参数、JS 加载器参数或短链接。
 
 ## 安全
 
