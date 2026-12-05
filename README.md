@@ -29,13 +29,17 @@
 
 仓库：<https://github.com/silencestarrystarry/web_bridge>
 
-当前前端脚本固定版本（Commit SHA）：
+前端脚本固定版本（Commit SHA）：
 
 `b10e937b5a8966a8dde088ec922b60c361eda380`
 
 CDN 地址：
 
 <https://cdn.jsdelivr.net/gh/silencestarrystarry/web_bridge@b10e937b5a8966a8dde088ec922b60c361eda380/bridge-mini.js>
+
+脚本 SRI：
+
+`sha384-cQLIO0I7U1TaHldbtR3XCMHk3vKHZ+RFjUxGaFunxgL3DkomCKHecbcGec6smMkh`
 
 ## Web Maker 最小嵌入
 
@@ -52,22 +56,25 @@ JS 参数只放远程加载器：
 ```javascript
 var s = document.createElement("script");
 s.src = "https://cdn.jsdelivr.net/gh/silencestarrystarry/web_bridge@b10e937b5a8966a8dde088ec922b60c361eda380/bridge-mini.js";
+s.integrity = "sha384-cQLIO0I7U1TaHldbtR3XCMHk3vKHZ+RFjUxGaFunxgL3DkomCKHecbcGec6smMkh";
+s.crossOrigin = "anonymous";
 s.onerror = function () {
   document.getElementById("app").textContent = "加载失败：请检查 jsDelivr 网络连接";
 };
 document.head.appendChild(s);
 ```
 
-也可以直接打开仓库中的 `index.html`（该文件同样加载固定版本的 jsDelivr 脚本）。
+也可以直接打开仓库中的 `index.html`（该文件同样加载固定版本的 jsDelivr 脚本并校验 SRI）。
 
 ## 更新方式
 
 1. 修改 `bridge-mini.js`。
 2. 提交到 GitHub。
 3. 获取新 Commit SHA。
-4. 将 Web Maker 加载器中的 `@旧SHA` 替换为 `@新SHA`。
+4. 计算新脚本的 SHA-384 SRI。
+5. 将 Web Maker 加载器中的 `@旧SHA` 和 `integrity` 替换为新值。
 
-固定 SHA 可避免 CDN 的 `@main` 随分支更新而变化。
+固定 SHA 可避免 CDN 的 `@main` 随分支更新而变化；SRI 用于校验下载到的脚本内容。
 
 ## 安全
 
