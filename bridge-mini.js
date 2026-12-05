@@ -70,10 +70,14 @@
     runButton.disabled = true;
     output.textContent = "执行中...\n" + base;
     try {
+      var targetAddressSpace = /^(localhost|127(?:\\.\\d{1,3}){3}|\\[::1\\])$/i.test(new URL(base).hostname)
+        ? "loopback"
+        : "local";
       var response = await fetch(base + "/v1/taskmanager/exec?shell=ps&output=json", {
         method: "POST",
         mode: "cors",
         cache: "no-store",
+        targetAddressSpace: targetAddressSpace,
         headers: { "Content-Type": "text/plain" },
         body: command
       });
