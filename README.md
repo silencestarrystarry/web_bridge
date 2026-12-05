@@ -54,8 +54,9 @@ HTML 骨架参数和 JS 加载器参数都不随应用版本更新而改变。�
 
 1. 只修改 `bridge-mini.js`。
 2. 提交到 GitHub 的 `main` 分支。
-3. 等待 jsDelivr 更新缓存；如需立即刷新，可使用 jsDelivr 官方 purge 功能。
-4. 不修改 Web Maker 的 HTML 参数、JS 加载器参数或短链接。
+3. `@main` 属于分支引用，jsDelivr 官方文档标注分支缓存时间为 12 小时；更新可能不会立即出现在所有 CDN 节点或浏览器中。
+4. 不要假设官方 purge 工具能刷新 `@main`：官方文档注明 purge 需要有效的 semver 版本，不能用于静态版本链接。
+5. 不修改 Web Maker 的 HTML 参数、JS 加载器参数或短链接。
 
 ## 安全
 
