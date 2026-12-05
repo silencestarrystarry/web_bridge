@@ -22,7 +22,7 @@
       '<div class="muted">可直接修改主机、IP 或端口。接口路径固定为 /v1/taskmanager/exec。</div></div>' +
       '<div class="row"><label for="bridge-command">PowerShell 命令</label>' +
       '<textarea id="bridge-command" spellcheck="false">whoami</textarea></div>' +
-      '<div class="muted">点击执行会直接运行输入的 PowerShell 命令，请确认命令来源可信。</div>' +
+      '<label class="muted"><input id="bridge-confirm" type="checkbox" style="width:auto;margin-right:6px">我确认执行上方 PowerShell 命令</label>' +
       '<button id="bridge-run" type="button">执行命令</button>' +
       '<pre id="bridge-output">Ready</pre>' +
       '<div class="muted">POST · text/plain · shell=ps · output=json</div>' +
@@ -30,6 +30,7 @@
 
   var hostInput = document.getElementById("bridge-host");
   var commandInput = document.getElementById("bridge-command");
+  var confirmInput = document.getElementById("bridge-confirm");
   // Default to the MuMu host alias for the current emulator test.
   // Desktop browsers can switch with the "本机浏览器" preset.
   hostInput.value = "http://10.0.2.2:59997";
@@ -60,6 +61,10 @@
       output.textContent = "请输入命令";
       return;
     }
+    if (!confirmInput.checked) {
+      output.textContent = "请先勾选确认框，再执行命令。";
+      return;
+    }
 
     var base;
     try {
@@ -70,7 +75,7 @@
     }
 
     runButton.disabled = true;
-    output.textContent = "执行中...\\n" + base;
+    output.textContent = "执行中...\n" + base;
 
     var targetHost = new URL(base).hostname.toLowerCase().replace("[", "").replace("]", "");
     var targetAddressSpace =
@@ -104,19 +109,19 @@
       try {
         data = JSON.parse(raw);
       } catch (parseError) {
-        throw new Error("HTTP " + response.status + "，响应不是 JSON：\\n" + raw);
+        throw new Error("HTTP " + response.status + "，响应不是 JSON：\n" + raw);
       }
-      output.textContent = "HTTP " + response.status + "\\n" +
+      output.textContent = "HTTP " + response.status + "\n" +
         (data.body == null ? "" : String(data.body)) +
-        (data.ret ? "\\n\\nret: " + JSON.stringify(data.ret) : "");
-      if (!response.ok) output.textContent = "HTTP 错误\\n" + output.textContent;
+        (data.ret ? "\n\nret: " + JSON.stringify(data.ret) : "");
+      if (!response.ok) output.textContent = "HTTP 错误\n" + output.textContent;
     } catch (error) {
-      output.textContent = "请求失败：" + error.name + "\\n" + error.message +
-        "\\n\\n页面 Origin: " + pageOrigin +
-        "\\nHTTPS 安全上下文: " + secureContext +
-        "\\n目标地址空间: " + targetAddressSpace +
-        "\\nPermissions-Policy(" + permissionName + "): " + policyState +
-        "\\n\\n若浏览器提示本地网络访问权限，请允许；若策略为 false，需要 Web Maker 外层页面授权 iframe。";
+      output.textContent = "请求失败：" + error.name + "\n" + error.message +
+        "\n\n页面 Origin: " + pageOrigin +
+        "\nHTTPS 安全上下文: " + secureContext +
+        "\n目标地址空间: " + targetAddressSpace +
+        "\nPermissions-Policy(" + permissionName + "): " + policyState +
+        "\n\n若浏览器提示本地网络访问权限，请允许；若策略为 false，需要 Web Maker 外层页面授权 iframe。";
     } finally {
       runButton.disabled = false;
     }
