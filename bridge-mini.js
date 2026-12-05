@@ -75,9 +75,9 @@
     try {
       // HTTPS pages need an explicit address-space declaration when
       // reaching HTTP services on a private network or loopback.
-      var targetHost = new URL(base).hostname.toLowerCase().replace(/^\\[|\\]$/g, "");
+      var targetHost = new URL(base).hostname.toLowerCase().replace("[", "").replace("]", "");
       var targetAddressSpace =
-        targetHost === "localhost" || targetHost === "::1" || /^127\\./.test(targetHost)
+        targetHost === "localhost" || targetHost === "::1" || targetHost.split(".")[0] === "127"
           ? "loopback"
           : "local";
 
