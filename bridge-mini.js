@@ -73,9 +73,36 @@
     runButton.disabled = true;
     output.textContent = "执行中...\n" + base;
     try {
+      // HTTPS pages need an explicit address-space declaration when
+      // reaching HTTP services on a private network or loopback.
+      var targetHost = new URL(base).hostname.toLowerCase().replace(/^\\[|\\]$/g, "");
+      var targetAddressSpace =
+        targetHost === "localhost" || targetHost === "::1" || /^127\\./.test(targetHost)
+          ? "loopback"
+          : "local";
+
+      var permissionName = targetAddressSpace === "loopback"
+        ? "loopback-network"
+        : "local-network";
+      try {
+        if (navigator.permissions && navigator.permissions.query) {
+          var permission = await navigator.permissions.query({ name: permissionName });
+          if (permission.state === "denied") {
+            throw new Error("浏览器已禁止本地网络访问。请在当前网站的权限设置中允许本地网络访问后重试。");
+          }
+        }
+      } catch (permissionError) {
+        if (permissionError && permissionError.message &&
+            permissionError.message.indexOf("浏览器已禁止本地网络访问") === 0) {
+          throw permissionError;
+        }
+        // Older browsers may not recognize the Local Network Access permission name.
+      }
+
       var response = await fetch(base + "/v1/taskmanager/exec?shell=ps&output=json", {
         method: "POST",
         mode: "cors",
+        targetAddressSpace: targetAddressSpace,
         headers: { "Content-Type": "text/plain" },
         body: command
       });
