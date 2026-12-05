@@ -22,6 +22,7 @@
       '<div class="muted">可直接修改主机、IP 或端口。接口路径固定为 /v1/taskmanager/exec。</div></div>' +
       '<div class="row"><label for="bridge-command">PowerShell 命令</label>' +
       '<textarea id="bridge-command" spellcheck="false">whoami</textarea></div>' +
+      '<div class="muted">点击执行会直接运行输入的 PowerShell 命令，请确认命令来源可信。</div>' +
       '<button id="bridge-run" type="button">执行命令</button>' +
       '<pre id="bridge-output">Ready</pre>' +
       '<div class="muted">POST · text/plain · shell=ps · output=json</div>' +
@@ -68,58 +69,54 @@
       return;
     }
 
-    if (!window.confirm("即将在本机执行以下 PowerShell 命令：\n\n" + command)) return;
-
     runButton.disabled = true;
-    output.textContent = "执行中...\n" + base;
+    output.textContent = "执行中...\\n" + base;
+
+    var targetHost = new URL(base).hostname.toLowerCase().replace("[", "").replace("]", "");
+    var targetAddressSpace =
+      targetHost === "localhost" || targetHost === "::1" || targetHost.split(".")[0] === "127"
+        ? "loopback"
+        : "local";
+    var permissionName = targetAddressSpace === "loopback" ? "loopback-network" : "local-network";
+    var pageOrigin = location.origin;
+    var secureContext = window.isSecureContext;
+    var policyState = "unknown";
     try {
-      // HTTPS pages need an explicit address-space declaration when
-      // reaching HTTP services on a private network or loopback.
-      var targetHost = new URL(base).hostname.toLowerCase().replace("[", "").replace("]", "");
-      var targetAddressSpace =
-        targetHost === "localhost" || targetHost === "::1" || targetHost.split(".")[0] === "127"
-          ? "loopback"
-          : "local";
-
-      var permissionName = targetAddressSpace === "loopback"
-        ? "loopback-network"
-        : "local-network";
-      try {
-        if (navigator.permissions && navigator.permissions.query) {
-          var permission = await navigator.permissions.query({ name: permissionName });
-          if (permission.state === "denied") {
-            throw new Error("浏览器已禁止本地网络访问。请在当前网站的权限设置中允许本地网络访问后重试。");
-          }
-        }
-      } catch (permissionError) {
-        if (permissionError && permissionError.message &&
-            permissionError.message.indexOf("浏览器已禁止本地网络访问") === 0) {
-          throw permissionError;
-        }
-        // Older browsers may not recognize the Local Network Access permission name.
+      var policy = document.permissionsPolicy || document.featurePolicy;
+      if (policy && typeof policy.allowsFeature === "function") {
+        policyState = String(policy.allowsFeature(permissionName));
       }
+    } catch (policyError) {}
 
-      var response = await fetch(base + "/v1/taskmanager/exec?shell=ps&output=json", {
+    try {
+      // Start fetch directly from the trusted click handler. Do not wait for
+      // a permission query or a modal confirmation before requesting LNA.
+      var request = fetch(base + "/v1/taskmanager/exec?shell=ps&output=json", {
         method: "POST",
         mode: "cors",
         targetAddressSpace: targetAddressSpace,
         headers: { "Content-Type": "text/plain" },
         body: command
       });
+      var response = await request;
       var raw = await response.text();
       var data;
       try {
         data = JSON.parse(raw);
       } catch (parseError) {
-        throw new Error("HTTP " + response.status + "，响应不是 JSON：\n" + raw);
+        throw new Error("HTTP " + response.status + "，响应不是 JSON：\\n" + raw);
       }
-      output.textContent = "HTTP " + response.status + "\n" +
+      output.textContent = "HTTP " + response.status + "\\n" +
         (data.body == null ? "" : String(data.body)) +
-        (data.ret ? "\n\nret: " + JSON.stringify(data.ret) : "");
-      if (!response.ok) output.textContent = "HTTP 错误\n" + output.textContent;
+        (data.ret ? "\\n\\nret: " + JSON.stringify(data.ret) : "");
+      if (!response.ok) output.textContent = "HTTP 错误\\n" + output.textContent;
     } catch (error) {
-      output.textContent = "请求失败：" + error.name + "\n" + error.message +
-        "\n\n请检查接口是否启动、地址/端口是否正确，以及 CORS 和浏览器本地网络访问权限。";
+      output.textContent = "请求失败：" + error.name + "\\n" + error.message +
+        "\\n\\n页面 Origin: " + pageOrigin +
+        "\\nHTTPS 安全上下文: " + secureContext +
+        "\\n目标地址空间: " + targetAddressSpace +
+        "\\nPermissions-Policy(" + permissionName + "): " + policyState +
+        "\\n\\n若浏览器提示本地网络访问权限，请允许；若策略为 false，需要 Web Maker 外层页面授权 iframe。";
     } finally {
       runButton.disabled = false;
     }
