@@ -23,8 +23,8 @@ jobs:
           python - <<'PY'
           import base64, glob, io, pathlib, tarfile
           parts = sorted(glob.glob("bundle-v2.part-*"))
-          if len(parts) != 4:
-              raise SystemExit(f"Expected 4 bundle parts, found {len(parts)}")
+          if len(parts) != 6:
+              raise SystemExit(f"Expected 6 bundle parts, found {len(parts)}")
           encoded = "".join(pathlib.Path(p).read_text(encoding="ascii") for p in parts)
           archive = base64.b64decode(encoded, validate=True)
           root = pathlib.Path.cwd().resolve()
