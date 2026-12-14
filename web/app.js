@@ -69,7 +69,7 @@
         '<header class="topbar">' +
           '<div class="brand"><div class="brand-mark">WB</div><div><div class="brand-name">Web Bridge</div><div class="brand-sub">LIGHTWEIGHT WORKSTATION</div></div></div>' +
           '<div class="top-center"><span>工作站</span><span>›</span><span class="crumb" id="crumb">命令中心</span></div>' +
-          '<div class="top-actions"><div class="connection"><i class="dot offline"></i><span>检测连接中</span></div><button class="icon-btn" id="refresh" title="刷新状态">↻</button><button class="icon-btn" id="settings-top">⚙</button></div>' +
+          '<div class="top-actions"><div class="connection"><i class="dot offline"></i><span>检测连接中</span></div><button class="icon-btn mobile-terminal-btn" id="mobile-terminal" title="切换终端">&gt;_</button><button class="icon-btn" id="refresh" title="刷新状态">↻</button><button class="icon-btn" id="settings-top">⚙</button></div>' +
         '</header>' +
         '<div class="workspace" id="workspace">' +
           '<nav class="rail">' +
@@ -99,6 +99,7 @@
     });
     $("#refresh").onclick = refreshStatus;
     $("#settings-top").onclick = function () { navigate("settings"); };
+    $("#mobile-terminal").onclick = function () { var work = $("#workspace"); work.classList.toggle("show-terminal"); $("#mobile-terminal").textContent = work.classList.contains("show-terminal") ? "工作区" : ">_"; };
     $("#shell").value = state.shell;
     $("#shell").onchange = function () { state.shell = $("#shell").value; };
     $("#cwd").value = state.cwd;
@@ -116,6 +117,8 @@
   }
   function navigate(page) {
     state.active = page;
+    $("#workspace").classList.remove("show-terminal");
+    $("#mobile-terminal").textContent = ">_";
     document.querySelectorAll(".rail-btn").forEach(function (button) {
       button.classList.toggle("active", button.getAttribute("data-nav") === page);
     });
@@ -377,9 +380,10 @@
   }
   function renderTaskManager() {
     $("#pane").innerHTML = paneHead("TaskManager 兼容窗口", "仅用于旧接口、救援和一次性部署；日常操作请使用独立服务端", '<span class="chip">Legacy</span>') +
-      '<div class="pane-body"><div class="settings-card"><h3>59997 直接交互</h3><div class="param"><label class="label">TaskManager 地址</label><input class="field" id="tm-url" value="' + esc(state.tmBaseUrl) + '"></div><div class="param"><label class="label">Shell</label><select class="field" id="tm-shell"><option value="ps">PowerShell</option><option value="cmd">CMD</option></select></div><div class="param"><label class="label">命令</label><textarea class="field" id="tm-command" rows="4" style="font-family:var(--mono)">whoami; hostname</textarea></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="tm-copy-bootstrap">复制一键部署命令</button><button class="btn primary" id="tm-run">发送到 59997</button></div><div class="help" style="margin-top:10px">注意：TaskManager 是无鉴权的高权限执行接口，只建议本机使用。若浏览器提示 CORS 或混合内容，请改为在同源本地页面操作。</div></div><div class="tm-output" id="tm-output" style="margin-top:14px">等待操作…</div></div>';
+      '<div class="pane-body"><div class="settings-card"><h3>59997 直接交互</h3><div class="param"><label class="label">TaskManager 地址</label><input class="field" id="tm-url" value="' + esc(state.tmBaseUrl) + '"></div><div class="param"><label class="label">Shell</label><select class="field" id="tm-shell"><option value="ps">PowerShell</option><option value="cmd">CMD</option></select></div><div class="param"><label class="label">命令</label><textarea class="field" id="tm-command" rows="4" style="font-family:var(--mono)">whoami; hostname</textarea></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="tm-copy-bootstrap">复制部署命令</button><button class="btn primary" id="tm-deploy">一键部署服务端</button><button class="btn" id="tm-run">发送自定义命令</button></div><div class="help" style="margin-top:10px">注意：TaskManager 是无鉴权的高权限执行接口，只建议本机使用。若浏览器提示 CORS 或混合内容，请改为在同源本地页面操作。</div></div><div class="tm-output" id="tm-output" style="margin-top:14px">等待操作…</div></div>';
     $("#tm-url").onchange = function () { state.tmBaseUrl = this.value; localStorage.setItem("wb.tmBaseUrl", state.tmBaseUrl); };
     $("#tm-run").onclick = runTaskManager;
+    $("#tm-deploy").onclick = function () { $("#tm-command").value = bootstrapCommand(); runTaskManager(); };
     $("#tm-copy-bootstrap").onclick = function () {
       var cmd = bootstrapCommand();
       if (navigator.clipboard) navigator.clipboard.writeText(cmd).then(function () { toast("一键部署命令已复制"); }).catch(function () { toast("复制失败，请手动复制"); });
@@ -411,8 +415,10 @@
   }
   function renderSettings() {
     $("#pane").innerHTML = paneHead("连接设置", "配置当前浏览器连接的独立服务端", '<button class="btn primary" id="settings-save">保存并测试</button>') +
-      '<div class="pane-body"><div class="settings-grid"><div class="settings-card"><h3>独立服务端</h3><div class="param"><label class="label">服务端地址</label><input class="field" id="setting-url" value="' + esc(state.baseUrl) + '" placeholder="http://127.0.0.1:18999"></div><div class="param"><label class="label">配对令牌（远程 / MuMu 必填）</label><input class="field" id="setting-token" type="password" value="' + esc(state.token) + '" placeholder="X-WB-Token"></div><div class="help">PC 本机通常使用 http://127.0.0.1:18999。MuMu 访问宿主机使用 http://10.0.2.2:18999。若服务端监听 0.0.0.0，必须设置配对令牌。</div></div><div class="settings-card"><h3>手动启动</h3><div class="help">本机仅监听：</div><pre class="code-preview">python wb_server.py --host 127.0.0.1 --port 18999</pre><div class="help">MuMu / 局域网访问（必须设置随机令牌）：</div><pre class="code-preview">python wb_server.py --host 0.0.0.0 --port 18999 --token YOUR_TOKEN</pre><button class="btn" id="copy-manual">复制启动说明</button></div></div></div>';
+      '<div class="pane-body"><div class="settings-grid"><div class="settings-card"><h3>独立服务端</h3><div class="param"><label class="label">服务端地址</label><input class="field" id="setting-url" value="' + esc(state.baseUrl) + '" placeholder="http://127.0.0.1:18999"></div><div class="category-row"><button class="chip" id="set-pc">本机 127.0.0.1</button><button class="chip" id="set-mumu">MuMu 10.0.2.2</button></div><div class="param"><label class="label">配对令牌（远程 / MuMu 必填）</label><input class="field" id="setting-token" type="password" value="' + esc(state.token) + '" placeholder="X-WB-Token"></div><div class="help">PC 本机通常使用 http://127.0.0.1:18999。MuMu 访问宿主机使用 http://10.0.2.2:18999。若服务端监听 0.0.0.0，必须设置配对令牌。</div></div><div class="settings-card"><h3>手动启动</h3><div class="help">本机仅监听：</div><pre class="code-preview">python wb_server.py --host 127.0.0.1 --port 18999</pre><div class="help">MuMu / 局域网访问（必须设置随机令牌）：</div><pre class="code-preview">python wb_server.py --host 0.0.0.0 --port 18999 --token YOUR_TOKEN</pre><button class="btn" id="copy-manual">复制启动说明</button></div></div></div>';
     $("#settings-save").onclick = saveSettings;
+    $("#set-pc").onclick = function () { $("#setting-url").value = "http://127.0.0.1:18999"; };
+    $("#set-mumu").onclick = function () { $("#setting-url").value = "http://10.0.2.2:18999"; };
     $("#copy-manual").onclick = function () {
       if (navigator.clipboard) navigator.clipboard.writeText("python wb_server.py --host 0.0.0.0 --port 18999 --token YOUR_TOKEN").then(function () { toast("命令已复制"); });
     };
@@ -422,7 +428,9 @@
     state.token = $("#setting-token").value.trim();
     localStorage.setItem("wb.baseUrl", state.baseUrl); localStorage.setItem("wb.token", state.token);
     try {
-      var health = await probe(); setConnected(health); toast("连接成功 · v" + health.version); renderHome();
+      var health = await probe();
+      if (health.authRequired) state.system = await api("/api/v1/system");
+      setConnected(health); toast("连接成功 · v" + health.version); renderHome();
     } catch (e) { setConnected(null); toast("连接失败：" + e.message); }
   }
   async function refreshStatus() {
@@ -477,10 +485,15 @@
   frame();
   (async function init() {
     try {
-      var health = await probe(); setConnected(health); state.system = await api("/api/v1/system");
-      if (!state.filePath) state.filePath = state.system.downloads;
+      var health = await probe(); setConnected(health);
+      if (health.authRequired && !state.token) {
+        $("#term-context").textContent = "服务端在线 · 需要配对令牌，请到设置中填写 WB_TOKEN";
+      } else {
+        state.system = await api("/api/v1/system");
+        if (!state.filePath) state.filePath = state.system.downloads;
+      }
     } catch (e) {
-      setConnected(null); $("#term-context").textContent = "未连接 · " + state.baseUrl;
+      setConnected(state.health); $("#term-context").textContent = state.health ? ("服务端在线 · " + e.message) : ("未连接 · " + state.baseUrl);
     }
     if (state.active === "home") renderHome();
   })();

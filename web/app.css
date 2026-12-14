@@ -109,7 +109,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .settings-card h3{font-size:13px;margin:0 0 12px}
 .help{font-size:11px;color:var(--muted);line-height:1.7}
 .tm-output{background:#111b2b;color:#dbe6f5;border-radius:8px;padding:12px;white-space:pre-wrap;min-height:100px;font:11px/1.6 var(--mono);overflow:auto}
-.mobile-tabs{display:none}
+.mobile-tabs{display:none}.mobile-terminal-btn{display:none}
 @media(max-width:1100px){.terminal{width:40%;min-width:290px}.brand{min-width:165px}.top-center{display:none}}
 @media(max-width:820px){
   body{overflow:hidden}.topbar{height:52px;padding:0 10px}.brand{min-width:0}.brand-sub{display:none}
@@ -117,7 +117,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
   .workarea{padding:8px;gap:0}.workspace-pane{border-radius:10px}
   .terminal{display:none;position:absolute;inset:8px 8px 8px 66px;width:auto;max-width:none;min-width:0;z-index:4}
   .workspace.show-terminal .workspace-pane{display:none}.workspace.show-terminal .terminal{display:flex}
-  .mobile-tabs{display:flex;gap:5px}
+  .mobile-tabs{display:flex;gap:5px}.mobile-terminal-btn{display:inline-block}
   .command-layout{grid-template-columns:1fr;grid-template-rows:minmax(130px,38%) minmax(0,1fr)}
   .settings-grid{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
