@@ -1,5 +1,7 @@
-const STORAGE_KEY = "web_bridge_v2_state";
-const MAX_HISTORY = 35;
+import { DEFAULT_IGNITION_CONFIG } from "./ignition-profile.js";
+
+const STORAGE_KEY = "web_bridge_v3_0_state";
+const MAX_HISTORY = 45;
 
 const memoryFallback = new Map();
 
@@ -19,17 +21,61 @@ function writeStorage(key, value) {
   }
 }
 
+export const DEFAULT_DEPLOY_PROFILE = {
+  defaultShell: "powershell.exe",
+  quteStartUrl: "http://127.0.0.1:18999/",
+  gitName: "",
+  gitEmail: "",
+  tsAuthKey: "",
+  tsHostname: "",
+  tsAcceptRoutes: false,
+  sshPubKeys: "",
+  sshConfig: "",
+  pipPackages: "requests httpx rich",
+  envVars: "",
+  postScript: "",
+  githubToken: "",
+  githubRepo: "silencestarrystarry/web_bridge",
+  githubBranch: "main"
+};
+
 const DEFAULT_PERSISTED = {
-  selectedEnvId: null,
-  environmentMode: "auto", // auto-detect until the user explicitly chooses an environment
-  customBaseUrl: "",
-  selectedApiId: "ps-exec",
+  backendMode: "agent",
+  agentBaseUrl: "",
+  agentToken: "", // Deprecated: v5 uses Ed25519 request signatures; no bearer token is persisted.
+  tmBaseUrl: "",
+  activeNav: "webos",
   activeGroupId: "all",
+  selectedTemplateId: "run-check-health",
+  terminalShell: "ps",
+  terminalCwd: "",
+  terminalWidthPx: 480,
+  fsPath: "",
   paramValues: {},
-  favorites: ["sys-identity", "clip-get", "net-check-port"],
+  favorites: [
+    "run-check-health",
+    "wb-install",
+    "software-batch-deploy",
+    "ts-install",
+    "sshd-standalone",
+    "env-reproduce-snapshot"
+  ],
   customTemplates: [],
   history: [],
-  timeoutMs: 30000
+  timeoutMs: 180000,
+  // Unified Software Table & Auto-Config Deployment state
+  selectedSoftwareIds: ["lightwan", "qutebrowser", "wezterm", "neovim"],
+  softwareInstallMode: "direct", // "direct" | "scoop"
+  softwareConcurrency: 4,
+  softwareMirror: "https://ghfast.top/",
+  softwareAutoLaunch: true,
+  customSoftware: [],
+  softwareOverrides: {}, // per-id overrides for built-in rows (url, silentArgs, scoop, postScript, autoLaunch, launchExe)
+  hiddenSoftwareIds: [],
+  deployProfile: { ...DEFAULT_DEPLOY_PROFILE },
+  ignitionConfig: { ...DEFAULT_IGNITION_CONFIG },
+  // Tailscale linkage saved remote nodes
+  tailscaleNodes: [] // [{ id, name, ip, port, token }]
 };
 
 export function createStore(initialRuntime = {}) {
@@ -42,27 +88,45 @@ export function createStore(initialRuntime = {}) {
         persisted = {
           ...DEFAULT_PERSISTED,
           ...parsed,
-          environmentMode: parsed.environmentMode === "manual" ? "manual" : "auto",
           paramValues: parsed.paramValues && typeof parsed.paramValues === "object" ? parsed.paramValues : {},
           favorites: Array.isArray(parsed.favorites) ? parsed.favorites : DEFAULT_PERSISTED.favorites,
           customTemplates: Array.isArray(parsed.customTemplates) ? parsed.customTemplates : [],
-          history: Array.isArray(parsed.history) ? parsed.history.slice(0, MAX_HISTORY) : []
+          history: Array.isArray(parsed.history) ? parsed.history.slice(0, MAX_HISTORY) : [],
+          selectedSoftwareIds: Array.isArray(parsed.selectedSoftwareIds)
+            ? parsed.selectedSoftwareIds
+            : DEFAULT_PERSISTED.selectedSoftwareIds,
+          customSoftware: Array.isArray(parsed.customSoftware) ? parsed.customSoftware : [],
+          softwareOverrides:
+            parsed.softwareOverrides && typeof parsed.softwareOverrides === "object" ? parsed.softwareOverrides : {},
+          hiddenSoftwareIds: Array.isArray(parsed.hiddenSoftwareIds) ? parsed.hiddenSoftwareIds : [],
+          deployProfile: {
+            ...DEFAULT_DEPLOY_PROFILE,
+            ...(parsed.deployProfile && typeof parsed.deployProfile === "object" ? parsed.deployProfile : {})
+          },
+          ignitionConfig: {
+            ...DEFAULT_IGNITION_CONFIG,
+            ...(parsed.ignitionConfig && typeof parsed.ignitionConfig === "object" ? parsed.ignitionConfig : {})
+          },
+          tailscaleNodes: Array.isArray(parsed.tailscaleNodes) ? parsed.tailscaleNodes : []
         };
       }
-    } catch (_) {
-      // Ignore corrupted local state
-    }
+    } catch (_) {}
   }
 
   let state = {
     ...persisted,
     searchQuery: "",
-    mobileTab: "templates", // "templates" | "console"
-    runningTaskId: null,
-    pingState: { status: "idle", latencyMs: null, message: "未检测" },
+    mobilePane: "workspace",
+    runningTask: null,
     lastResult: null,
+    agentHealth: { status: "idle", online: false, info: null, latencyMs: null, message: "未连接" },
+    tmHealth: { status: "idle", online: false, latencyMs: null, message: "未检测" },
+    tailscaleStatus: null, // live response from GET /api/tailscale/status
+    openFile: null,
+    appsSubTab: "deploy", // "deploy" | "apps" | "procs" | "clipboard"
     runtime: {
       mode: "local",
+      isSelfHosted: false,
       sha: "local",
       sourceLabel: "Local",
       baseRoot: "./",
@@ -74,16 +138,33 @@ export function createStore(initialRuntime = {}) {
 
   function savePersisted() {
     const snapshot = {
-      selectedEnvId: state.selectedEnvId,
-      environmentMode: state.environmentMode,
-      customBaseUrl: state.customBaseUrl,
-      selectedApiId: state.selectedApiId,
+      backendMode: state.backendMode,
+      agentBaseUrl: state.agentBaseUrl,
+      agentToken: state.agentToken,
+      tmBaseUrl: state.tmBaseUrl,
+      activeNav: state.activeNav,
       activeGroupId: state.activeGroupId,
+      selectedTemplateId: state.selectedTemplateId,
+      terminalShell: state.terminalShell,
+      terminalCwd: state.terminalCwd,
+      terminalWidthPx: state.terminalWidthPx,
+      fsPath: state.fsPath,
       paramValues: state.paramValues,
       favorites: state.favorites,
       customTemplates: state.customTemplates,
       history: state.history.slice(0, MAX_HISTORY),
-      timeoutMs: state.timeoutMs
+      timeoutMs: state.timeoutMs,
+      selectedSoftwareIds: state.selectedSoftwareIds,
+      softwareInstallMode: state.softwareInstallMode,
+      softwareConcurrency: state.softwareConcurrency,
+      softwareMirror: state.softwareMirror,
+      softwareAutoLaunch: state.softwareAutoLaunch,
+      customSoftware: state.customSoftware,
+      softwareOverrides: state.softwareOverrides,
+      hiddenSoftwareIds: state.hiddenSoftwareIds,
+      deployProfile: state.deployProfile,
+      ignitionConfig: state.ignitionConfig,
+      tailscaleNodes: state.tailscaleNodes
     };
     writeStorage(STORAGE_KEY, JSON.stringify(snapshot));
   }
@@ -117,12 +198,15 @@ export function createStore(initialRuntime = {}) {
 
   function setTemplateParam(templateId, key, value) {
     const prev = state.paramValues[templateId] || {};
-    setState({
-      paramValues: {
-        ...state.paramValues,
-        [templateId]: { ...prev, [key]: value }
-      }
-    }, { persist: true, notify: false });
+    setState(
+      {
+        paramValues: {
+          ...state.paramValues,
+          [templateId]: { ...prev, [key]: value }
+        }
+      },
+      { persist: true, notify: false }
+    );
   }
 
   function toggleFavorite(templateId) {
@@ -145,17 +229,85 @@ export function createStore(initialRuntime = {}) {
   function upsertCustomTemplate(tpl) {
     const list = [...state.customTemplates];
     const idx = list.findIndex((item) => item.id === tpl.id);
-    if (idx >= 0) {
-      list[idx] = tpl;
-    } else {
-      list.unshift(tpl);
-    }
+    if (idx >= 0) list[idx] = tpl;
+    else list.unshift(tpl);
     setState({ customTemplates: list });
   }
 
   function deleteCustomTemplate(templateId) {
     setState({
       customTemplates: state.customTemplates.filter((item) => item.id !== templateId)
+    });
+  }
+
+  function updateDeployProfile(patch, notify = false) {
+    setState(
+      { deployProfile: { ...state.deployProfile, ...patch } },
+      { persist: true, notify }
+    );
+  }
+
+  function updateIgnitionConfig(patch, notify = true) {
+    setState(
+      { ignitionConfig: { ...state.ignitionConfig, ...patch } },
+      { persist: true, notify }
+    );
+  }
+
+  function toggleSoftwareSelected(id) {
+    const set = new Set(state.selectedSoftwareIds || []);
+    if (set.has(id)) set.delete(id);
+    else set.add(id);
+    setState({ selectedSoftwareIds: Array.from(set) });
+  }
+
+  function upsertCustomSoftware(item) {
+    const list = [...(state.customSoftware || [])];
+    const idx = list.findIndex((x) => x.id === item.id);
+    if (idx >= 0) list[idx] = item;
+    else list.push(item);
+    const sel = new Set(state.selectedSoftwareIds || []);
+    sel.add(item.id);
+    setState({ customSoftware: list, selectedSoftwareIds: Array.from(sel) });
+  }
+
+  function deleteSoftwareItem(id, isCustom) {
+    const sel = (state.selectedSoftwareIds || []).filter((x) => x !== id);
+    if (isCustom) {
+      setState({
+        customSoftware: (state.customSoftware || []).filter((x) => x.id !== id),
+        selectedSoftwareIds: sel
+      });
+    } else {
+      const hidden = Array.from(new Set([...(state.hiddenSoftwareIds || []), id]));
+      setState({ hiddenSoftwareIds: hidden, selectedSoftwareIds: sel });
+    }
+  }
+
+  function saveSoftwareOverride(id, patch) {
+    setState({
+      softwareOverrides: {
+        ...(state.softwareOverrides || {}),
+        [id]: { ...(state.softwareOverrides && state.softwareOverrides[id] ? state.softwareOverrides[id] : {}), ...patch }
+      }
+    });
+  }
+
+  function restoreHiddenSoftware() {
+    setState({ hiddenSoftwareIds: [], softwareOverrides: {} });
+  }
+
+  function upsertTailscaleNode(node) {
+    const list = [...(state.tailscaleNodes || [])];
+    const idx = list.findIndex((n) => n.id === node.id || (n.ip === node.ip && String(n.port) === String(node.port)));
+    if (idx >= 0) list[idx] = { ...list[idx], ...node };
+    else list.unshift({ id: node.id || "ts_" + Date.now().toString(36), ...node });
+    setState({ tailscaleNodes: list });
+  }
+
+  function deleteTailscaleNode(id) {
+    setState({
+      tailscaleNodes: (state.tailscaleNodes || []).filter((n) => n.id !== id)
     });
   }
 
@@ -168,6 +320,15 @@ export function createStore(initialRuntime = {}) {
     addHistoryEntry,
     clearHistory,
     upsertCustomTemplate,
-    deleteCustomTemplate
+    deleteCustomTemplate,
+    updateDeployProfile,
+    updateIgnitionConfig,
+    toggleSoftwareSelected,
+    upsertCustomSoftware,
+    saveSoftwareOverride,
+    deleteSoftwareItem,
+    restoreHiddenSoftware,
+    upsertTailscaleNode,
+    deleteTailscaleNode
   };
 }

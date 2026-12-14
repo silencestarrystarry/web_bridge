@@ -1,309 +1,347 @@
 /**
- * Web Bridge v2 bootstrap.
- * - The legacy shim can pass an immutable commit SHA and its CDN root.
- * - GitHub Pages uses its own origin first (top-level page avoids preview iframe policy limits).
- * - CDN failover tests the actual CSS + ES module load, not only a HEAD response.
- * - The fixed Web Maker HTML skeleton and loader URL do not need to change.
+ * Web Bridge v3 — MuMu-Safe & China-Resilient Bootstrapper
+ *
+ * Key guarantees:
+ * 1. Zero `Promise.any` dependency (works in older Android/MuMu Chromium WebViews < Chrome 85).
+ * 2. When served directly by our own `wb_server.py` (127.0.0.1 / 10.0.2.2 / LAN / Tailscale 100.x),
+ *    loads all assets same-origin from disk with zero external CDN requests and zero CORS/Mixed-Content issues.
+ * 3. When opened from GitHub Pages or Web Maker shortlink, resolves latest tag/commit across China mirrors.
  */
 (function () {
   "use strict";
 
-  var DEFAULT_REPO = { owner: "silencestarrystarry", repo: "web_bridge", branch: "main" };
+  var DEFAULT_REPO = {
+    owner: "silencestarrystarry",
+    repo: "web-bridge",
+    branch: "main"
+  };
+
   var CDN_MIRRORS = [
     "https://testingcf.jsdelivr.net",
     "https://fastly.jsdelivr.net",
-    "https://cdn.jsdelivr.net",
-    "https://gcore.jsdelivr.net"
+    "https://gcore.jsdelivr.net",
+    "https://cdn.jsdelivr.net"
   ];
-  var SHA_CACHE_KEY = "web_bridge_latest_sha_cache_v2";
-  var SHA_TTL_MS = 15000;
-  var BOOT_SCRIPT_URL = document.currentScript && document.currentScript.src
-    ? document.currentScript.src
-    : "";
+
+  var RAW_CHINA_MIRRORS = [
+    "https://ghfast.top/https://raw.githubusercontent.com",
+    "https://gh-proxy.com/https://raw.githubusercontent.com"
+  ];
+
+  var REF_CACHE_KEY = "web_bridge_latest_ref_cache_v3";
+  var REF_TTL_MS = 15000;
 
   function detectRepoCoords() {
-    if (window.__WEB_BRIDGE_REPO__ && window.__WEB_BRIDGE_REPO__.owner && window.__WEB_BRIDGE_REPO__.repo) {
+    if (window.__WEB_BRIDGE_REPO__ && window.__WEB_BRIDGE_REPO__.owner) {
       return window.__WEB_BRIDGE_REPO__;
     }
     var host = (location.hostname || "").toLowerCase();
     if (host.endsWith(".github.io")) {
       var owner = host.slice(0, -".github.io".length);
-      var segments = location.pathname.split("/").filter(Boolean);
-      if (owner && segments.length) return { owner: owner, repo: segments[0], branch: "main" };
+      var segs = location.pathname.split("/").filter(Boolean);
+      if (owner && segs.length > 0) {
+        return { owner: owner, repo: segs[0], branch: "main" };
+      }
     }
     return DEFAULT_REPO;
   }
 
-  function isLocalDevHost() {
+  function isLocalOrSelfHosted() {
+    var proto = location.protocol;
     var host = (location.hostname || "").toLowerCase();
-    return location.protocol !== "file:" && (
-      host === "localhost" || host === "127.0.0.1" || host === "::1" ||
-      /^192\.168\./.test(host) || /^10\./.test(host) ||
+    if (proto === "file:") return true;
+    return (
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host === "::1" ||
+      /^10\./.test(host) ||
+      /^192\.168\./.test(host) ||
+      /^100\./.test(host) ||
       /^172\.(1[6-9]|2\d|3[01])\./.test(host)
     );
   }
 
-  function escapeHtml(value) {
-    return String(value == null ? "" : value)
-      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-  }
-
-  function renderBootStatus(message, isError) {
+  function renderBootStatus(text, isError) {
     var app = document.getElementById("app");
     if (!app) return;
     app.innerHTML =
-      '<div style="font:14px/1.6 system-ui,Microsoft YaHei,sans-serif;max-width:540px;margin:40px auto;padding:20px 24px;border-radius:12px;background:' +
+      '<div style="font:14px/1.6 system-ui,\'Microsoft YaHei\',sans-serif;max-width:520px;margin:48px auto;padding:20px 24px;border-radius:12px;background:' +
       (isError ? "#fef2f2;border:1px solid #fecaca;color:#991b1b" : "#f8fafc;border:1px solid #e2e8f0;color:#334155") +
-      '"><div style="font-weight:600;margin-bottom:6px">' +
-      (isError ? "⚠️ 工作台加载异常" : "⚡ 正在加载 Web Bridge 工作台...") +
-      '</div><div style="font-size:13px;word-break:break-all">' + escapeHtml(message) + "</div></div>";
+      '">' +
+      '<div style="font-weight:600;margin-bottom:6px">' +
+      (isError ? "⚠️ Web Bridge 启动异常" : "⚡ 正在启动 Web Bridge 桌面与终端...") +
+      "</div>" +
+      '<div style="font-size:13px;word-break:break-all">' +
+      text +
+      "</div></div>";
   }
 
   function fetchWithTimeout(url, options, timeoutMs) {
-    var controller = typeof AbortController === "function" ? new AbortController() : null;
-    var timer;
-    var requestOptions = Object.assign({}, options || {});
-    if (controller) requestOptions.signal = controller.signal;
-    var request = fetch(url, requestOptions);
-    var timeout = new Promise(function (_, reject) {
-      timer = setTimeout(function () {
-        if (controller) controller.abort();
-        reject(new Error("请求超时: " + url));
-      }, timeoutMs || 4000);
-    });
-    return Promise.race([request, timeout]).finally(function () { clearTimeout(timer); });
+    if (typeof AbortController === "undefined") {
+      return fetch(url, options || {});
+    }
+    var ctrl = new AbortController();
+    var t = setTimeout(function () {
+      ctrl.abort();
+    }, timeoutMs || 2500);
+    var opts = Object.assign({}, options || {}, { signal: ctrl.signal });
+    return fetch(url, opts).then(
+      function (res) { clearTimeout(t); return res; },
+      function (err) { clearTimeout(t); throw err; }
+    );
   }
 
-  async function resolveLatestCommitSha(coords, forceFresh) {
-    var seeded = window.__WEB_BRIDGE_BOOT_REF__;
-    if (!forceFresh && seeded && /^[0-9a-f]{40}$/i.test(seeded)) return seeded;
+  // ES6-only Promise.any polyfill (critical for older Android / MuMu WebViews)
+  function raceFirst(promises) {
+    return new Promise(function (resolve, reject) {
+      var remaining = promises.length;
+      var lastErr = new Error("All probes failed");
+      if (!remaining) return reject(lastErr);
+      var settled = false;
+      for (var i = 0; i < promises.length; i++) {
+        Promise.resolve(promises[i]).then(
+          function (val) {
+            if (!settled) {
+              settled = true;
+              resolve(val);
+            }
+          },
+          function (err) {
+            lastErr = err;
+            remaining -= 1;
+            if (!settled && remaining === 0) {
+              reject(lastErr);
+            }
+          }
+        );
+      }
+    });
+  }
 
-    // The legacy shim already tried GitHub API. Do not issue the same request twice
-    // during startup. A user-triggered force refresh is allowed to query again.
-    if (!forceFresh && window.__WEB_BRIDGE_SHA_ATTEMPTED__) return null;
-
+  function resolveLatestRef(coords, forceFresh) {
     if (!forceFresh) {
       try {
-        var cached = JSON.parse(sessionStorage.getItem(SHA_CACHE_KEY) || "null");
-        if (cached && /^[0-9a-f]{40}$/i.test(cached.sha) && Date.now() - cached.ts < SHA_TTL_MS) {
-          return cached.sha;
+        var cached = JSON.parse(sessionStorage.getItem(REF_CACHE_KEY) || "null");
+        if (cached && cached.ref && Date.now() - cached.ts < REF_TTL_MS) {
+          return Promise.resolve(cached.ref);
         }
       } catch (_) {}
     }
 
-    var apiUrl = "https://api.github.com/repos/" + encodeURIComponent(coords.owner) + "/" +
-      encodeURIComponent(coords.repo) + "/commits/" + encodeURIComponent(coords.branch || "main");
-    var response = await fetchWithTimeout(apiUrl, {
-      headers: { Accept: "application/vnd.github.sha" },
-      cache: "no-store"
-    }, 4500);
-    if (!response.ok) throw new Error("GitHub API HTTP " + response.status);
-    var sha = (await response.text()).trim();
-    if (!/^[0-9a-f]{40}$/i.test(sha)) throw new Error("GitHub API 返回的 SHA 格式无效");
-    try { sessionStorage.setItem(SHA_CACHE_KEY, JSON.stringify({ sha: sha, ts: Date.now() })); } catch (_) {}
-    return sha;
-  }
+    var ghShaTask = fetchWithTimeout(
+      "https://api.github.com/repos/" +
+        encodeURIComponent(coords.owner) +
+        "/" +
+        encodeURIComponent(coords.repo) +
+        "/commits/" +
+        encodeURIComponent(coords.branch || "main"),
+      { headers: { Accept: "application/vnd.github.sha" }, cache: "no-store" },
+      2200
+    )
+      .then(function (r) {
+        if (!r.ok) throw new Error("GH " + r.status);
+        return r.text();
+      })
+      .then(function (txt) {
+        var sha = (txt || "").trim();
+        if (!/^[0-9a-f]{40}$/i.test(sha)) throw new Error("Bad SHA");
+        return sha;
+      });
 
-  function getBootAssetRoot() {
-    if (window.__WEB_BRIDGE_BOOT_BASE__) return window.__WEB_BRIDGE_BOOT_BASE__;
-    if (BOOT_SCRIPT_URL) {
+    var jsdTagTask = fetchWithTimeout(
+      "https://data.jsdelivr.com/v1/package/gh/" +
+        encodeURIComponent(coords.owner) +
+        "/" +
+        encodeURIComponent(coords.repo),
+      { cache: "no-store" },
+      2400
+    )
+      .then(function (r) {
+        if (!r.ok) throw new Error("JSD " + r.status);
+        return r.json();
+      })
+      .then(function (data) {
+        var ver = (data && data.tags && data.tags.latest) || (data && Array.isArray(data.versions) && data.versions[0]);
+        if (!ver) throw new Error("No tags");
+        return ver.indexOf("v") === 0 ? ver : "v" + ver;
+      });
+
+    return raceFirst([ghShaTask, jsdTagTask]).then(function (resolved) {
       try {
-        var scriptUrl = new URL(BOOT_SCRIPT_URL);
-        var marker = "/src/boot.js";
-        if (scriptUrl.pathname.endsWith(marker)) {
-          return scriptUrl.href.slice(0, -marker.length) + "/";
-        }
+        sessionStorage.setItem(REF_CACHE_KEY, JSON.stringify({ ref: resolved, ts: Date.now() }));
       } catch (_) {}
-    }
-    return null;
-  }
-
-  function uniqueRoots(roots) {
-    var seen = new Set();
-    return roots.filter(function (root) {
-      if (!root || seen.has(root)) return false;
-      seen.add(root);
-      return true;
+      return resolved;
     });
   }
 
-  function makeCdnRoots(coords, ref, preferredRoot) {
+  function pickFastestCdnRoot(coords, ref) {
     var suffix = "/gh/" + coords.owner + "/" + coords.repo + "@" + ref + "/";
-    var roots = [];
-    if (preferredRoot) roots.push(preferredRoot);
-    CDN_MIRRORS.forEach(function (origin) { roots.push(origin + suffix); });
-    return uniqueRoots(roots);
-  }
-
-  function loadStylesheet(root, cacheToken, timeoutMs) {
-    return new Promise(function (resolve, reject) {
-      var link = document.createElement("link");
-      var timer = setTimeout(function () {
-        cleanup();
-        reject(new Error("CSS 加载超时: " + link.href));
-      }, timeoutMs || 7000);
-      function cleanup() {
-        clearTimeout(timer);
-        link.onload = null;
-        link.onerror = null;
-      }
-      link.id = "wb-v2-style-attempt";
-      link.rel = "stylesheet";
-      link.href = root + "styles/workbench.css" + (cacheToken ? "?v=" + encodeURIComponent(cacheToken) : "");
-      link.onload = function () { cleanup(); resolve(link); };
-      link.onerror = function () {
-        var failedUrl = link.href;
-        cleanup();
-        link.remove();
-        reject(new Error("CSS 加载失败: " + failedUrl));
-      };
-      document.head.appendChild(link);
+    var probes = CDN_MIRRORS.map(function (origin) {
+      var base = origin + suffix;
+      return fetchWithTimeout(base + "styles/workbench.css", { method: "HEAD", mode: "cors" }, 3200).then(
+        function (res) {
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          return { base: base, mirror: origin.replace("https://", "") };
+        }
+      );
     });
+    return raceFirst(probes);
   }
 
-  function loadModule(root, cacheToken, timeoutMs) {
-    return new Promise(function (resolve, reject) {
-      var script = document.createElement("script");
-      var timer = setTimeout(function () {
-        cleanup();
-        script.remove();
-        reject(new Error("主模块加载超时: " + script.src));
-      }, timeoutMs || 12000);
-      function cleanup() {
-        clearTimeout(timer);
-        script.onload = null;
-        script.onerror = null;
-      }
-      script.type = "module";
-      script.crossOrigin = "anonymous";
-      script.src = root + "src/main.js" + (cacheToken ? "?v=" + encodeURIComponent(cacheToken) : "");
-      script.onload = function () { cleanup(); resolve(script); };
-      script.onerror = function () {
-        var failedUrl = script.src;
-        cleanup();
-        script.remove();
-        reject(new Error("主模块加载失败: " + failedUrl));
-      };
-      document.head.appendChild(script);
+  function pickFastestChinaRawRoot(coords) {
+    var suffix = "/" + coords.owner + "/" + coords.repo + "/" + (coords.branch || "main") + "/";
+    var probes = RAW_CHINA_MIRRORS.map(function (prefix) {
+      var base = prefix + suffix;
+      return fetchWithTimeout(
+        base + "templates/manifest.json?_t=" + Date.now(),
+        { method: "GET", mode: "cors", cache: "no-store" },
+        3000
+      ).then(function (res) {
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        return { base: base, label: new URL(prefix).hostname };
+      });
     });
+    return raceFirst(probes);
   }
 
-  async function tryLoadRoot(root, cacheToken) {
-    var previous = document.getElementById("wb-v2-style");
-    if (previous) previous.remove();
-    var oldAttempt = document.getElementById("wb-v2-style-attempt");
-    if (oldAttempt) oldAttempt.remove();
+  function injectStylesAndEntry(baseRoot, cacheQuery) {
+    var q = cacheQuery ? "?" + cacheQuery : "";
+    var existingLink = document.getElementById("wb-v3-style");
+    if (existingLink) existingLink.remove();
 
-    var link = await loadStylesheet(root, cacheToken, 7000);
-    link.id = "wb-v2-style";
-    try {
-      await loadModule(root, cacheToken, 12000);
-      return true;
-    } catch (error) {
-      link.remove();
-      throw error;
-    }
+    var link = document.createElement("link");
+    link.id = "wb-v3-style";
+    link.rel = "stylesheet";
+    link.href = baseRoot + "styles/workbench.css" + q;
+    document.head.appendChild(link);
+
+    var script = document.createElement("script");
+    script.type = "module";
+    script.crossOrigin = "anonymous";
+    script.src = baseRoot + "src/main.js" + q;
+    script.onerror = function () {
+      renderBootStatus("主模块加载失败: " + script.src, true);
+    };
+    document.head.appendChild(script);
   }
 
-
-  function makeRuntime(coords, details) {
-    var runtime = Object.assign({ coords: coords }, details);
-    runtime.resolveLatestCommitSha = function () {
-      if (runtime.mode === "local") return Promise.resolve(null);
-      return resolveLatestCommitSha(coords, true);
-    };
-    runtime.resolveLatestAssetRoot = function (sha) {
-      if (runtime.mode === "local" || runtime.mode === "gh-pages") return runtime.baseRoot;
-      var origin = runtime.cdnOrigin || "https://cdn.jsdelivr.net";
-      return origin + "/gh/" + coords.owner + "/" + coords.repo + "@" + sha + "/";
-    };
-    runtime.forceUpdateApp = function () {
-      try { sessionStorage.removeItem(SHA_CACHE_KEY); } catch (_) {}
-      var url = new URL(location.href);
-      url.searchParams.set("refresh", "1");
-      url.searchParams.set("_v", String(Date.now()));
-      location.replace(url.toString());
-    };
-    window.__WEB_BRIDGE_RUNTIME__ = runtime;
-    return runtime;
-  }
-
-  async function startBoot() {
+  function startBoot() {
     var coords = detectRepoCoords();
     var params = new URLSearchParams(location.search);
     var forceFresh = params.get("refresh") === "1";
 
-    if (location.protocol === "file:") {
-      renderBootStatus("请通过本地静态 HTTP 服务打开 index.html，不要直接使用 file://。", true);
-      return;
-    }
-
-    if (isLocalDevHost() && params.get("source") !== "cdn") {
-      var localRoot = BOOT_SCRIPT_URL ? new URL("../", BOOT_SCRIPT_URL).href : new URL("./", location.href).href;
-      var runtime = makeRuntime(coords, {
+    // 1. Self-hosted wb_server.py (127.0.0.1 / 10.0.2.2 / LAN / Tailscale) or local dev
+    if (isLocalOrSelfHosted() && params.get("source") !== "cdn") {
+      var currentScript = document.currentScript;
+      var localRoot = "./";
+      if (currentScript && currentScript.src) {
+        localRoot = new URL("../", currentScript.src).href;
+      }
+      var ts = "_t=" + Date.now();
+      window.__WEB_BRIDGE_RUNTIME__ = {
         mode: "local",
-        sha: "local-dev",
+        isSelfHosted: location.protocol === "http:" || location.protocol === "https:",
+        sha: "local",
         shortSha: "LOCAL",
-        sourceLabel: "本地开发 · 直连",
+        sourceLabel: "本地同源 (" + location.host + ")",
         baseRoot: localRoot,
-        cdnOrigin: null
-      });
-      try {
-        await tryLoadRoot(localRoot, "dev-" + Date.now());
-      } catch (error) {
-        renderBootStatus("本地资源加载失败。请确认静态服务根目录正确，并可读取 src/ 与 styles/。详情: " + error.message, true);
-      }
+        coords: coords,
+        forceUpdateApp: function () {
+          location.reload();
+        }
+      };
+      injectStylesAndEntry(localRoot, ts);
       return;
     }
 
-    renderBootStatus("正在解析仓库版本并加载工作台...", false);
-    var sha = null;
-    try { sha = await resolveLatestCommitSha(coords, forceFresh); } catch (_) {}
-    var ref = sha || window.__WEB_BRIDGE_BOOT_REF__ || coords.branch || "main";
-    var preferredRoot = getBootAssetRoot();
-    var isGitHubPages = (location.hostname || "").toLowerCase().endsWith(".github.io");
-    var ghPagesRoot = isGitHubPages ? new URL("./", location.href).href : null;
-    if (ghPagesRoot && preferredRoot === ghPagesRoot) preferredRoot = null;
-    var roots = [];
+    renderBootStatus("正在通过国内加速节点加载 Web Bridge 工作台...", false);
 
-    // The page itself remains top-level on GitHub Pages. Load immutable SHA-pinned
-    // assets from CDN first, then fall back to same-origin Pages assets.
-    roots = roots.concat(makeCdnRoots(coords, ref, preferredRoot));
-    if (ghPagesRoot) roots.push(ghPagesRoot);
-    roots = uniqueRoots(roots);
-
-    var errors = [];
-    for (var i = 0; i < roots.length; i++) {
-      var root = roots[i];
-      var isPagesRoot = Boolean(ghPagesRoot && root === ghPagesRoot);
-      var sourceLabel = isPagesRoot ? "GitHub Pages 同源" : new URL(root).hostname;
-      var runtime = makeRuntime(coords, {
-        mode: isPagesRoot ? "gh-pages" : "cdn",
-        sha: sha || ref,
-        shortSha: sha ? sha.slice(0, 7) : "@" + ref,
-        sourceLabel: sourceLabel + " · " + (sha ? "@" + sha.slice(0, 7) : "@" + ref),
-        baseRoot: root,
-        cdnOrigin: isPagesRoot ? null : new URL(root).origin
+    resolveLatestRef(coords, forceFresh)
+      .catch(function () {
+        return "main";
+      })
+      .then(function (ref) {
+        return pickFastestCdnRoot(coords, ref).then(function (picked) {
+          var shortRef = /^[0-9a-f]{40}$/i.test(ref) ? ref.slice(0, 7) : ref;
+          var cacheQ = ref === "main" ? "_v=" + Date.now() : "";
+          window.__WEB_BRIDGE_RUNTIME__ = {
+            mode: "cdn-ref",
+            isSelfHosted: false,
+            sha: ref,
+            shortSha: shortRef,
+            sourceLabel: picked.mirror + " · " + shortRef,
+            baseRoot: picked.base,
+            coords: coords,
+            resolveHotTemplateRoot: function () {
+              return resolveLatestRef(coords, true)
+                .then(function (nextRef) {
+                  return pickFastestCdnRoot(coords, nextRef).then(function (nextCdn) {
+                    var lbl = /^[0-9a-f]{40}$/i.test(nextRef) ? nextRef.slice(0, 7) : nextRef;
+                    return { root: nextCdn.base, label: nextCdn.mirror + " · " + lbl };
+                  });
+                })
+                .catch(function () {
+                  return pickFastestChinaRawRoot(coords).then(function (rawPicked) {
+                    return { root: rawPicked.base, label: rawPicked.label + " · 实时镜像" };
+                  });
+                });
+            },
+            forceUpdateApp: function () {
+              try {
+                sessionStorage.removeItem(REF_CACHE_KEY);
+              } catch (_) {}
+              var u = new URL(location.href);
+              u.searchParams.set("refresh", "1");
+              u.searchParams.set("_v", String(Date.now()).slice(-6));
+              location.replace(u.toString());
+            }
+          };
+          injectStylesAndEntry(picked.base, cacheQ);
+        });
+      })
+      .catch(function () {
+        return pickFastestChinaRawRoot(coords).then(function (rawPicked) {
+          window.__WEB_BRIDGE_RUNTIME__ = {
+            mode: "raw-mirror",
+            isSelfHosted: false,
+            sha: "main",
+            shortSha: "MAIN",
+            sourceLabel: rawPicked.label + " · 实时镜像",
+            baseRoot: rawPicked.base,
+            coords: coords,
+            forceUpdateApp: function () {
+              var u = new URL(location.href);
+              u.searchParams.set("refresh", "1");
+              u.searchParams.set("_v", String(Date.now()).slice(-6));
+              location.replace(u.toString());
+            }
+          };
+          injectStylesAndEntry(rawPicked.base, "_v=" + Date.now());
+        });
+      })
+      .catch(function (err) {
+        if ((location.hostname || "").toLowerCase().endsWith(".github.io")) {
+          var ghPagesRoot = new URL("./", location.href).href;
+          window.__WEB_BRIDGE_RUNTIME__ = {
+            mode: "gh-pages",
+            isSelfHosted: false,
+            sha: "gh-pages",
+            shortSha: "PAGES",
+            sourceLabel: "GitHub Pages 同源",
+            baseRoot: ghPagesRoot,
+            coords: coords,
+            forceUpdateApp: function () { location.reload(); }
+          };
+          injectStylesAndEntry(ghPagesRoot, "_v=" + Date.now());
+          return;
+        }
+        renderBootStatus(
+          "CDN 加载失败：" + (err && err.message ? err.message : String(err)) +
+          "<br>如果你已在云机运行了 wb_server.py，建议在浏览器直接打开 http://127.0.0.1:18999/ 或 MuMu 中打开 http://10.0.2.2:18999/",
+          true
+        );
       });
-
-      renderBootStatus("正在尝试资源源 " + (i + 1) + "/" + roots.length + "：" + sourceLabel, false);
-      try {
-        // Runtime must be installed before main.js executes.
-        await tryLoadRoot(root, sha || ref);
-        return runtime;
-      } catch (error) {
-        errors.push(error && error.message ? error.message : String(error));
-      }
-    }
-
-    renderBootStatus(
-      "所有可用资源源均加载失败。请检查 GitHub Pages 部署状态和网络连接。\n" + errors.join("\n"),
-      true
-    );
   }
 
-  startBoot().catch(function (error) {
-    renderBootStatus(error && error.message ? error.message : String(error), true);
-  });
+  startBoot();
 })();
