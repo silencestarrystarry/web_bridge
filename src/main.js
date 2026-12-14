@@ -1,4 +1,5 @@
 import { createStore } from "./core/state.js";
+import { getClientIdentitySummary } from "./core/identity.js";
 import { parseIgnitionHash, buildMiniIgnitionCommand } from "./core/ignition-profile.js";
 import {
   detectDefaultUrls,
@@ -702,11 +703,17 @@ async function bootstrapApp() {
     tick();
   }
 
-  function bootstrapViaTm({ tmBaseUrl, port = 18999, authorizedKey = "", allowedOrigin = "", autoIgnite = false }) {
+  async function bootstrapViaTm({ tmBaseUrl, port = 18999, authorizedKey = "", allowedOrigin = "", autoIgnite = false }) {
     if (!authorizedKey) {
-      showToast("浏览器设备密钥尚未生成，无法创建安全部署命令");
-      return;
+      try {
+        const identity = await getClientIdentitySummary();
+        authorizedKey = identity.publicKey;
+      } catch (err) {
+        showToast("无法生成浏览器设备密钥：" + err.message);
+        return;
+      }
     }
+    if (!allowedOrigin && typeof location !== "undefined") allowedOrigin = location.origin;
     const cmd = autoIgnite
       ? buildMiniIgnitionCommand({
           baseRoot: runtime.baseRoot,
@@ -773,7 +780,7 @@ async function bootstrapApp() {
     });
   }
 
-  function oneClickIgnite({ tmBaseUrl, port = 18999, authorizedKey = "", allowedOrigin = "" } = {}) {
+  async function oneClickIgnite({ tmBaseUrl, port = 18999, authorizedKey = "", allowedOrigin = "" } = {}) {
     const s = store.getState();
     if (s.agentHealth && s.agentHealth.online && webosView) {
       store.setState({ activeNav: "webos" });
