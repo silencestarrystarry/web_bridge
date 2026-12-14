@@ -10,6 +10,8 @@
  *    - Uses clean synchronous-start CORS Simple Request (no targetAddressSpace on raw IPs)
  */
 
+import { signRequestHeaders } from "./identity.js";
+
 export function isLikelyMuMu(ua = navigator.userAgent || "") {
   if (/Android|MuMu|Adr/i.test(ua)) return true;
   // MuMu / Android browsers in "Desktop mode" often report "X11; Linux x86_64" with touch support
@@ -121,12 +123,20 @@ export function inspectBrowserContext(baseUrl) {
   };
 }
 
-function buildAgentHeaders(token, extra = {}) {
-  const h = { ...extra };
-  if (token && String(token).trim()) {
-    h["X-WB-Token"] = String(token).trim();
-  }
-  return h;
+function buildAgentHeaders(_legacyToken, extra = {}) {
+  // v5 never sends bearer tokens; legacy token values are deliberately ignored.
+  return { ...extra };
+}
+
+async function signedAgentFetch(url, options = {}) {
+  const method = String(options.method || "GET").toUpperCase();
+  const headers = await signRequestHeaders({
+    method,
+    url,
+    body: options.body == null ? null : options.body,
+    extra: options.headers || {}
+  });
+  return fetch(url, { ...options, headers });
 }
 
 // ── Own Web Bridge Agent Server (:18999) API ──────────────────────────────
@@ -193,11 +203,10 @@ export async function agentGet(baseUrl, token, apiPath, params = {}) {
       url.searchParams.set(k, String(v));
     }
   }
-  const res = await fetch(url.toString(), {
+  const res = await signedAgentFetch(url.toString(), {
     method: "GET",
     mode: "cors",
-    cache: "no-store",
-    headers: buildAgentHeaders(token)
+    cache: "no-store"
   });
   const data = await res.json();
   if (!res.ok || data.ok === false) {
@@ -208,11 +217,12 @@ export async function agentGet(baseUrl, token, apiPath, params = {}) {
 
 export async function agentPost(baseUrl, token, apiPath, bodyObj = {}) {
   const base = normalizeBaseUrl(baseUrl);
-  const res = await fetch(base + apiPath, {
+  const body = JSON.stringify(bodyObj);
+  const res = await signedAgentFetch(base + apiPath, {
     method: "POST",
     mode: "cors",
-    headers: buildAgentHeaders(token, { "Content-Type": "application/json" }),
-    body: JSON.stringify(bodyObj)
+    headers: { "Content-Type": "application/json" },
+    body
   });
   const data = await res.json();
   if (!res.ok || data.ok === false) {
@@ -225,8 +235,32 @@ export function getAgentDownloadUrl(baseUrl, token, filePath) {
   const base = normalizeBaseUrl(baseUrl);
   const url = new URL(base + "/api/fs/download");
   url.searchParams.set("path", filePath);
-  if (token && token.trim()) url.searchParams.set("token", token.trim());
   return url.toString();
+}
+
+export async function downloadAgentFile(baseUrl, _legacyToken, filePath) {
+  const url = new URL(getAgentDownloadUrl(baseUrl, "", filePath));
+  const res = await signedAgentFetch(url.toString(), {
+    method: "GET",
+    mode: "cors",
+    cache: "no-store"
+  });
+  if (!res.ok) {
+    const message = await res.text().catch(() => "");
+    throw new Error(message || "下载失败: HTTP " + res.status);
+  }
+  const blob = await res.blob();
+  const filename = String(filePath || "download").split(/[\\/]/).pop() || "download";
+  const objectUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = objectUrl;
+  anchor.download = filename;
+  anchor.style.display = "none";
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
+  return { ok: true, filename, size: blob.size };
 }
 
 export async function fetchTailscaleStatus(baseUrl, token = "") {
@@ -237,11 +271,10 @@ export async function openAgentFirewall(baseUrl, token = "", port = 18999) {
   return agentPost(baseUrl, token, "/api/tailscale/firewall", { port });
 }
 
-export async function upgradeAgentServer(baseUrl, token = "", { repoBaseUrl = "", port, nextToken } = {}) {
+export async function upgradeAgentServer(baseUrl, token = "", { repoBaseUrl = "", port } = {}) {
   return agentPost(baseUrl, token, "/api/server/upgrade", {
     baseUrl: repoBaseUrl,
-    port,
-    token: nextToken
+    port
   });
 }
 
@@ -259,11 +292,10 @@ export function attachAgentJobStream({ baseUrl, token = "", jobId, title = "后�
   const startedAt = performance.now();
   const timestamp = new Date().toLocaleTimeString("zh-CN", { hour12: false });
 
-  const fetchPromise = fetch(url, {
+  const fetchPromise = signedAgentFetch(url, {
     method: "GET",
     mode: "cors",
-    cache: "no-store",
-    headers: buildAgentHeaders(token)
+    cache: "no-store"
   });
 
   return {
@@ -439,11 +471,10 @@ export function subscribeIgnitionStream({
 
   (async () => {
     try {
-      const res = await fetch(base + "/api/ignition/stream", {
+      const res = await signedAgentFetch(base + "/api/ignition/stream", {
         method: "GET",
         mode: "cors",
         cache: "no-store",
-        headers: buildAgentHeaders(token),
         signal: controller ? controller.signal : undefined
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -523,11 +554,12 @@ export function executeAgentStreamSyncStart({
   const timestamp = new Date().toLocaleTimeString("zh-CN", { hour12: false });
   const startedAt = performance.now();
 
-  const fetchPromise = fetch(base + "/api/exec/stream", {
+  const execBody = JSON.stringify({ taskId, command, shell, cwd, timeoutSec });
+  const fetchPromise = signedAgentFetch(base + "/api/exec/stream", {
     method: "POST",
     mode: "cors",
-    headers: buildAgentHeaders(token, { "Content-Type": "application/json" }),
-    body: JSON.stringify({ taskId, command, shell, cwd, timeoutSec })
+    headers: { "Content-Type": "application/json" },
+    body: execBody
   });
 
   return {
@@ -662,11 +694,12 @@ export function executeAgentDeployStreamSyncStart({
   const timestamp = new Date().toLocaleTimeString("zh-CN", { hour12: false });
   const startedAt = performance.now();
 
-  const fetchPromise = fetch(base + "/api/deploy/run", {
+  const deployBody = JSON.stringify({ taskId, mode, mirror, concurrency, autoLaunch, items, profile });
+  const fetchPromise = signedAgentFetch(base + "/api/deploy/run", {
     method: "POST",
     mode: "cors",
-    headers: buildAgentHeaders(token, { "Content-Type": "application/json" }),
-    body: JSON.stringify({ taskId, mode, mirror, concurrency, autoLaunch, items, profile })
+    headers: { "Content-Type": "application/json" },
+    body: deployBody
   });
 
   return {
