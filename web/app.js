@@ -2,14 +2,32 @@
   "use strict";
   var $ = function (selector, root) { return (root || document).querySelector(selector); };
   var app = $("#app");
+  var hasPairLink = /^#pair=(pc|mumu)\.[0-9a-f]{64}$/i.test(location.hash);
+  var initialBaseUrl = (hasPairLink && location.protocol === "http:" && location.port)
+    ? location.origin
+    : (localStorage.getItem("wb.baseUrl") || ((location.port && location.protocol === "http:") ? location.origin : "http://127.0.0.1:18999"));
+  function sessionStorageKey(baseUrl) { return "wb.auth.v1:" + baseUrl; }
+  function loadAuthSession(baseUrl) {
+    try {
+      var raw = sessionStorage.getItem(sessionStorageKey(baseUrl));
+      if (!raw) return null;
+      var value = JSON.parse(raw);
+      if (!value || !value.sessionId || !value.secret || value.expiresAtMs <= Date.now() + (value.clockOffsetMs || 0)) {
+        sessionStorage.removeItem(sessionStorageKey(baseUrl));
+        return null;
+      }
+      return value;
+    } catch (_) { return null; }
+  }
   var state = {
-    baseUrl: localStorage.getItem("wb.baseUrl") || ((location.port && location.protocol === "http:") ? location.origin : "http://127.0.0.1:18999"),
-    token: localStorage.getItem("wb.token") || "",
+    baseUrl: initialBaseUrl,
+    authSession: loadAuthSession(initialBaseUrl),
     tmBaseUrl: localStorage.getItem("wb.tmBaseUrl") || "http://127.0.0.1:59997",
     shell: "ps", cwd: "", active: "commands", selected: "identity", category: "全部",
     search: "", taskId: "", taskSeq: 0, taskRunning: false, taskPoll: false,
     filePath: "", system: null, health: null, apps: null, processMode: false
   };
+  try { localStorage.removeItem("wb.token"); } catch (_) {}
   var templates = [
     {id:"identity",category:"基础",icon:"◉",name:"身份与主机",desc:"确认当前执行用户、主机名与 PowerShell 版本",shell:"ps",params:[],command:"whoami; hostname; $PSVersionTable.PSVersion.ToString()"},
     {id:"sysinfo",category:"系统",icon:"▦",name:"系统概况",desc:"操作系统版本、架构、内存与启动时间",shell:"ps",params:[],command:"Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,OSArchitecture,TotalVisibleMemorySize,LastBootUpTime | Format-List"},
@@ -30,20 +48,116 @@
     document.body.appendChild(node); setTimeout(function () { node.remove(); }, 2600);
   }
   function url(path) { return state.baseUrl.replace(/\/+$/, "") + path; }
-  async function api(path, options) {
-    options = options || {};
-    var headers = options.headers || {};
-    if (state.token) headers["X-WB-Token"] = state.token;
-    if (options.body && typeof options.body !== "string") {
-      headers["Content-Type"] = "application/json";
-      options.body = JSON.stringify(options.body);
+  function persistAuthSession() {
+    try {
+      if (state.authSession) sessionStorage.setItem(sessionStorageKey(state.baseUrl), JSON.stringify(state.authSession));
+      else sessionStorage.removeItem(sessionStorageKey(state.baseUrl));
+    } catch (_) {}
+  }
+  function clearAuthSession() {
+    state.authSession = null;
+    persistAuthSession();
+  }
+  function isPublicAuthRoute(path, method) {
+    return (method === "GET" && (path === "/api/v1/health" || path === "/api/v1/auth/challenge")) ||
+      (method === "POST" && path === "/api/v1/auth/pair");
+  }
+  async function signedFetch(path, options) {
+    options = Object.assign({}, options || {});
+    var method = String(options.method || "GET").toUpperCase();
+    var headers = Object.assign({}, options.headers || {});
+    var bodyText = "";
+    if (options.body !== undefined && options.body !== null) {
+      bodyText = typeof options.body === "string" ? options.body : JSON.stringify(options.body);
+      options.body = bodyText;
+      if (!headers["Content-Type"]) headers["Content-Type"] = "application/json";
+    }
+    if (!isPublicAuthRoute(path, method)) {
+      var session = state.authSession;
+      if (!session || session.expiresAtMs <= Date.now() + (session.clockOffsetMs || 0)) {
+        clearAuthSession();
+        throw new Error("浏览器会话已失效，请重新打开部署输出的一次性配对链接");
+      }
+      var timestamp = String(Math.floor(Date.now() + (session.clockOffsetMs || 0)));
+      var nonce = WBAuth.randomHex(16);
+      var bodyHash = WBAuth.sha256Hex(bodyText);
+      var canonical = method + "\n" + path + "\n" + timestamp + "\n" + nonce + "\n" + bodyHash;
+      headers["X-WB-Session"] = session.sessionId;
+      headers["X-WB-Timestamp"] = timestamp;
+      headers["X-WB-Nonce"] = nonce;
+      headers["X-WB-Signature"] = WBAuth.hmacHex(session.secret, canonical);
     }
     options.headers = headers;
-    var response = await fetch(url(path), options);
+    return fetch(url(path), options);
+  }
+  async function api(path, options) {
+    options = options || {};
+    var response = await signedFetch(path, options);
     var type = response.headers.get("content-type") || "";
     var data = type.indexOf("application/json") >= 0 ? await response.json() : await response.text();
-    if (!response.ok || (data && data.ok === false)) throw new Error((data && data.error) || ("HTTP " + response.status));
+    if (!response.ok || (data && data.ok === false)) {
+      if (response.status === 401 && /session expired|session missing/i.test((data && data.error) || "")) clearAuthSession();
+      throw new Error((data && data.error) || ("HTTP " + response.status));
+    }
     return data;
+  }
+  function takePairFragment() {
+    var match = /^#pair=(pc|mumu)\.([0-9a-f]{64})$/i.exec(location.hash);
+    if (!match) return null;
+    try { history.replaceState(null, "", location.pathname + location.search); } catch (_) {}
+    return {slot:match[1].toLowerCase(), code:match[2].toLowerCase()};
+  }
+  async function autoPairFromFragment() {
+    var pair = takePairFragment();
+    if (!pair) return false;
+    state.baseUrl = location.origin;
+    localStorage.setItem("wb.baseUrl", state.baseUrl);
+    state.authSession = null;
+    var challengeResponse = await fetch(url("/api/v1/auth/challenge"), {cache:"no-store"});
+    var challenge = await challengeResponse.json();
+    if (!challengeResponse.ok || !challenge.ok) throw new Error(challenge.error || "无法获取配对挑战");
+    var clientNonce = WBAuth.randomHex(16);
+    var timestampMs = challenge.serverTimeMs;
+    var proofMessage = "WB-PAIR-V1\n" + pair.slot + "\n" + challenge.challengeId + "\n" + clientNonce + "\n" + timestampMs;
+    var proof = WBAuth.hmacHex(pair.code, proofMessage);
+    var pairResponse = await fetch(url("/api/v1/auth/pair"), {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({slot:pair.slot, challengeId:challenge.challengeId, clientNonce:clientNonce, timestampMs:timestampMs, proof:proof}),
+      cache:"no-store"
+    });
+    var result = await pairResponse.json();
+    if (!pairResponse.ok || !result.ok) throw new Error(result.error || "自动配对失败");
+    var sessionMessage = "WB-SESSION-V1\n" + pair.slot + "\n" + challenge.challengeId + "\n" + clientNonce + "\n" + result.sessionId;
+    state.authSession = {
+      sessionId:result.sessionId,
+      secret:WBAuth.hmacHex(pair.code, sessionMessage),
+      expiresAtMs:result.expiresAtMs,
+      clockOffsetMs:result.serverTimeMs - Date.now()
+    };
+    persistAuthSession();
+    toast("安全配对成功 · 本浏览器已自动保存会话");
+    return true;
+  }
+  async function createPairLink(slot) {
+    try {
+      var result = await api("/api/v1/auth/pair-link", {method:"POST", body:{slot:slot}});
+      var pairCode = WBAuth.hmacHex(
+        state.authSession.secret,
+        "WB-PAIR-LINK-V1\n" + slot + "\n" + result.pairNonce + "\n" + state.authSession.sessionId
+      );
+      var current = new URL(state.baseUrl);
+      current.hostname = slot === "mumu" ? "10.0.2.2" : "127.0.0.1";
+      current.pathname = "/";
+      current.search = "";
+      current.hash = "pair=" + slot + "." + pairCode;
+      var pairUrl = current.toString();
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(pairUrl);
+        toast((slot === "mumu" ? "MuMu" : "PC") + " 一次性配对链接已复制");
+      } else {
+        window.prompt("复制一次性配对链接（10 分钟内有效）", pairUrl);
+      }
+    } catch (error) { toast("生成配对链接失败：" + error.message); }
   }
   function timeoutSignal(ms) {
     if (typeof AbortController === "undefined") return undefined;
@@ -288,9 +402,7 @@
   }
   async function previewFile(path, ext) {
     try {
-      var response = await fetch(url("/api/v1/fs/download?path=" + encodeURIComponent(path)), {
-        headers: state.token ? {"X-WB-Token":state.token} : {}
-      });
+      var response = await signedFetch("/api/v1/fs/download?path=" + encodeURIComponent(path));
       if (!response.ok) throw new Error("预览读取失败 HTTP " + response.status);
       var blob = await response.blob();
       var objectUrl = URL.createObjectURL(blob);
@@ -330,7 +442,7 @@
   }
   async function downloadFile(path) {
     try {
-      var response = await fetch(url("/api/v1/fs/download?path=" + encodeURIComponent(path)), {headers:state.token ? {"X-WB-Token":state.token} : {}});
+      var response = await signedFetch("/api/v1/fs/download?path=" + encodeURIComponent(path));
       if (!response.ok) throw new Error("下载失败 HTTP " + response.status);
       var blob = await response.blob(), link = document.createElement("a");
       link.href = URL.createObjectURL(blob); link.download = path.split(/[\\/]/).pop(); link.click();
@@ -478,42 +590,54 @@
       });
       var text = await response.text();
       $("#tm-output").textContent = text;
-      var tokenMatch = text.match(/WB_TOKEN=([a-f0-9]{32,})/i);
-      if (tokenMatch) {
-        state.token = tokenMatch[1]; localStorage.setItem("wb.token", state.token);
-        toast("检测到服务端配对令牌，已保存");
-      }
     } catch (e) {
       $("#tm-output").textContent = "请求失败：" + e.message +
         "\n\n这通常是浏览器 CORS / 混合内容 / Private Network Access 限制。请在 TaskManager 原生交互环境执行，或先打开同源服务端页面。";
     }
   }
   function renderSettings() {
-    $("#pane").innerHTML = paneHead("连接设置", "配置当前浏览器连接的独立服务端", '<button class="btn primary" id="settings-save">保存并测试</button>') +
-      '<div class="pane-body"><div class="settings-grid"><div class="settings-card"><h3>独立服务端</h3><div class="param"><label class="label">服务端地址</label><input class="field" id="setting-url" value="' + esc(state.baseUrl) + '" placeholder="http://127.0.0.1:18999"></div><div class="category-row"><button class="chip" id="set-pc">本机 127.0.0.1</button><button class="chip" id="set-mumu">MuMu 10.0.2.2</button></div><div class="param"><label class="label">配对令牌（远程 / MuMu 必填）</label><input class="field" id="setting-token" type="password" value="' + esc(state.token) + '" placeholder="X-WB-Token"></div><div class="help">PC 本机通常使用 http://127.0.0.1:18999。MuMu 访问宿主机使用 http://10.0.2.2:18999。若服务端监听 0.0.0.0，必须设置配对令牌。</div></div><div class="settings-card"><h3>手动启动</h3><div class="help">本机仅监听：</div><pre class="code-preview">python wb_server.py --host 127.0.0.1 --port 18999</pre><div class="help">MuMu / 局域网访问（必须设置随机令牌）：</div><pre class="code-preview">python wb_server.py --host 0.0.0.0 --port 18999 --token YOUR_TOKEN</pre><button class="btn" id="copy-manual">复制启动说明</button></div></div></div>';
-    $("#settings-save").onclick = saveSettings;
-    $("#set-pc").onclick = function () { $("#setting-url").value = "http://127.0.0.1:18999"; };
-    $("#set-mumu").onclick = function () { $("#setting-url").value = "http://10.0.2.2:18999"; };
-    $("#copy-manual").onclick = function () {
-      if (navigator.clipboard) navigator.clipboard.writeText("python wb_server.py --host 0.0.0.0 --port 18999 --token YOUR_TOKEN").then(function () { toast("命令已复制"); });
-    };
-  }
-  async function saveSettings() {
+    var sessionText = state.authSession
+      ? ("已配对 · 有效期至 " + new Date(state.authSession.expiresAtMs).toLocaleString())
+      : "未配对 · 请使用部署脚本输出的 PC / MuMu 一次性链接打开";
+    $("#pane").innerHTML = paneHead("连接设置", "服务端连接与浏览器自动配对", '<button class="btn primary" id="settings-save">保存并测试</button>') +
+      '<div class="pane-body"><div class="settings-grid">' +
+      '<div class="settings-card"><h3>独立服务端</h3><div class="param"><label class="label">服务端地址</label><input class="field" id="setting-url" value="' + esc(state.baseUrl) + '" placeholder="http://127.0.0.1:18999"></div>' +
+      '<div class="category-row"><button class="chip" id="set-pc">本机 127.0.0.1</button><button class="chip" id="set-mumu">MuMu 10.0.2.2</button></div>' +
+      '<div class="param"><label class="label">安全会话</label><div class="help" id="auth-status">' + esc(sessionText) + '</div></div>' +
+      '<div class="help">首次打开部署输出的配对链接后，浏览器会自动完成一次性配对。此后每个请求自动使用 HMAC-SHA256 签名、时间戳和随机 nonce；不需要手动复制或填写 Token。</div></div>' +
+      '<div class="settings-card"><h3>为其他设备配对</h3><div class="help">通过当前已授权会话生成短时、一次性的设备链接。配对码只放在 URL 片段中，不会随 HTTP 请求发送。</div>' +
+      '<div class="category-row"><button class="btn" id="pair-new-pc">生成 PC 配对链接</button><button class="btn primary" id="pair-new-mumu">生成 MuMu 配对链接</button></div>' +
+      '<div class="help">配对链接 10 分钟有效，成功使用一次后立即失效。请求签名不能重复使用；服务端同时校验时间戳、nonce 和客户端地址。</div></div>' +
+      '<div class="settings-card"><h3>手动启动</h3><div class="help">本机仅监听：</div><pre class="code-preview">python wb_server.py --host 127.0.0.1 --port 18999</pre>' +
+      '<div class="help">MuMu / 局域网访问：</div><pre class="code-preview">python wb_server.py --host 0.0.0.0 --port 18999</pre>' +
+       async function saveSettings() {
+    var previousBase = state.baseUrl;
     state.baseUrl = $("#setting-url").value.trim().replace(/\/+$/, "");
-    state.token = $("#setting-token").value.trim();
-    localStorage.setItem("wb.baseUrl", state.baseUrl); localStorage.setItem("wb.token", state.token);
+    localStorage.setItem("wb.baseUrl", state.baseUrl);
+    if (previousBase !== state.baseUrl) state.authSession = loadAuthSession(state.baseUrl);
     try {
       var health = await probe();
-      if (health.authRequired) state.system = await api("/api/v1/system");
-      setConnected(health); toast("连接成功 · v" + health.version); renderHome();
+      setConnected(health);
+      if (!state.authSession) {
+        toast("服务端在线 · 请打开对应的一次性配对链接");
+        renderSettings();
+        return;
+      }
+      state.system = await api("/api/v1/system");
+      toast("连接成功 · v" + health.version);
+      renderHome();
     } catch (e) { setConnected(null); toast("连接失败：" + e.message); }
   }
   async function refreshStatus() {
     try {
       var health = await probe(); setConnected(health);
-      if (/Windows/i.test(health.platform)) { var shOption = $("#shell option[value=sh]"); if (shOption) shOption.remove(); }
+      if (health.os === "windows") { var shOption = $("#shell option[value=sh]"); if (shOption) shOption.remove(); }
       else { $("#shell").value = "sh"; state.shell = "sh"; }
-      if (health.authRequired && !state.token) { toast("服务端在线，但需要在设置中填写配对令牌"); return; }
+      if (!state.authSession) {
+        $("#term-context").textContent = "服务端在线 · 尚未配对，请打开部署输出的一次性配对链接";
+        toast("服务端在线，但当前浏览器尚未配对");
+        return;
+      }
       state.system = await api("/api/v1/system");
       toast("状态已刷新"); if (state.active === "home") renderHome();
     } catch (e) { setConnected(state.health); toast("服务端状态异常：" + e.message); }
@@ -563,17 +687,26 @@
   }
   frame();
   (async function init() {
+    var pairError = "";
+    try { await autoPairFromFragment(); } catch (pairFailure) { pairError = pairFailure.message || String(pairFailure); }
     try {
       var health = await probe(); setConnected(health);
-      if (health.authRequired && !state.token) {
-        $("#term-context").textContent = "服务端在线 · 需要配对令牌，请到设置中填写 WB_TOKEN";
+      if (!state.authSession) {
+        $("#term-context").textContent = pairError
+          ? ("服务端在线 · 自动配对失败：" + pairError)
+          : "服务端在线 · 尚未配对，请打开部署输出的一次性配对链接";
       } else {
         state.system = await api("/api/v1/system");
         if (!state.filePath) state.filePath = state.system.downloads;
+        if (health.os === "windows") { var shOption = $("#shell option[value=sh]"); if (shOption) shOption.remove(); }
+        else { $("#shell").value = "sh"; state.shell = "sh"; }
       }
     } catch (e) {
-      setConnected(state.health); $("#term-context").textContent = state.health ? ("服务端在线 · " + e.message) : ("未连接 · " + state.baseUrl);
+      setConnected(state.health);
+      $("#term-context").textContent = state.health
+        ? ("服务端在线 · " + e.message)
+        : ("未连接 · " + state.baseUrl);
     }
-    if (state.active === "home") renderHome();
+    if (state.active === "home" && state.authSession) renderHome();
   })();
 })();

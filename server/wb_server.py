@@ -4,6 +4,10 @@
 
 import argparse
 import base64
+import hashlib
+import hmac
+import re
+import secrets
 import codecs
 import csv
 import glob
@@ -23,11 +27,20 @@ import uuid
 import webbrowser
 from pathlib import Path
 
-VERSION = "4.0.0"
+VERSION = "4.1.0"
 STARTED = time.time()
 SOURCE_ROOT = Path(__file__).resolve().parent.parent
 STATIC_ROOT = SOURCE_ROOT
-AUTH_TOKEN = ""
+PAIR_CODES = {}
+CHALLENGES = {}
+SESSIONS = {}
+AUTH_LOCK = threading.RLock()
+PAIR_TTL = 600
+CHALLENGE_TTL = 60
+SESSION_TTL = 12 * 60 * 60
+REQUEST_SKEW_MS = 30000
+NONCE_TTL = 120
+MAX_NONCES_PER_SESSION = 4096
 UI_BUNDLE_B64 = "__WB_UI_BUNDLE__"
 TASKS = {}
 TASKS_LOCK = threading.RLock()
@@ -409,7 +422,7 @@ class BridgeHandler(__import__("http.server", fromlist=["BaseHTTPRequestHandler"
     def _cors(self):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-WB-Token, Authorization")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-WB-Session, X-WB-Timestamp, X-WB-Nonce, X-WB-Signature")
         self.send_header("Access-Control-Allow-Private-Network", "true")
         self.send_header("Cache-Control", "no-store")
 
@@ -433,24 +446,164 @@ class BridgeHandler(__import__("http.server", fromlist=["BaseHTTPRequestHandler"
         self.end_headers()
         self.wfile.write(data)
 
-    def _body(self):
+    def _raw_body(self):
         length = int(self.headers.get("Content-Length") or "0")
         if length < 0 or length > MAX_BODY:
             raise ValueError("request body exceeds limit")
-        raw = self.rfile.read(length) if length else b"{}"
+        return self.rfile.read(length) if length else b""
+
+    def _body(self, raw):
         return json.loads(raw.decode("utf-8")) if raw.strip() else {}
 
-    def _authorized(self):
-        if not AUTH_TOKEN:
-            return True
-        supplied = self.headers.get("X-WB-Token", "")
-        if not supplied:
-            auth = self.headers.get("Authorization", "")
-            if auth.lower().startswith("bearer "):
-                supplied = auth[7:].strip()
-        if supplied != AUTH_TOKEN:
-            self._json(401, {"ok": False, "error": "Pairing token is missing or incorrect"})
+    def _auth_challenge(self):
+        now = time.time()
+        peer_ip = self.client_address[0]
+        challenge_id = secrets.token_hex(16)
+        with AUTH_LOCK:
+            for key in list(CHALLENGES.keys()):
+                if CHALLENGES[key]["expiresAt"] < now:
+                    del CHALLENGES[key]
+            for session_id in list(SESSIONS.keys()):
+                if SESSIONS[session_id]["expiresAt"] < now:
+                    del SESSIONS[session_id]
+            if len(CHALLENGES) >= 4096:
+                self._json(429, {"ok": False, "error": "too many outstanding auth challenges"})
+                return
+            server_time_ms = int(now * 1000)
+            CHALLENGES[challenge_id] = {
+                "createdAt": now, "expiresAt": now + CHALLENGE_TTL,
+                "serverTimeMs": server_time_ms, "peerIp": peer_ip
+            }
+        self._json(200, {
+            "ok": True, "challengeId": challenge_id,
+            "serverTimeMs": server_time_ms,
+            "expiresAtMs": int((now + CHALLENGE_TTL) * 1000)
+        })
+
+    def _pair(self, body):
+        slot = str(body.get("slot") or "")
+        challenge_id = str(body.get("challengeId") or "")
+        client_nonce = str(body.get("clientNonce") or "").lower()
+        try:
+            timestamp_ms = int(body.get("timestampMs") or 0)
+        except (TypeError, ValueError):
+            timestamp_ms = 0
+        proof = str(body.get("proof") or "").lower()
+        now = time.time()
+        peer_ip = self.client_address[0]
+
+        if slot not in ("pc", "mumu") or not re.fullmatch(r"[0-9a-f]{32}", client_nonce):
+            self._json(400, {"ok": False, "error": "invalid pairing request"})
+            return
+        if not re.fullmatch(r"[0-9a-f]{64}", proof):
+            self._json(401, {"ok": False, "error": "pairing proof rejected"})
+            return
+
+        with AUTH_LOCK:
+            challenge = CHALLENGES.pop(challenge_id, None)
+            pair_entry = PAIR_CODES.get(slot)
+            if not challenge or challenge["expiresAt"] < now:
+                self._json(401, {"ok": False, "error": "pairing challenge expired; retry"})
+                return
+            if challenge["peerIp"] != peer_ip:
+                self._json(403, {"ok": False, "error": "pairing address changed"})
+                return
+            if not pair_entry or pair_entry["expiresAt"] < now:
+                self._json(401, {"ok": False, "error": "pairing link expired; generate a new link"})
+                return
+            if abs(timestamp_ms - challenge["serverTimeMs"]) > REQUEST_SKEW_MS:
+                self._json(401, {"ok": False, "error": "pairing timestamp expired"})
+                return
+
+            pair_secret = pair_entry["secret"]
+            proof_message = "WB-PAIR-V1\n%s\n%s\n%s\n%d" % (
+                slot, challenge_id, client_nonce, timestamp_ms
+            )
+            expected = hmac.new(pair_secret, proof_message.encode("utf-8"), hashlib.sha256).hexdigest()
+            if not hmac.compare_digest(expected, proof):
+                self._json(401, {"ok": False, "error": "pairing proof rejected"})
+                return
+
+            # A pairing code is a one-use capability. The proof never sends the code itself.
+            del PAIR_CODES[slot]
+            session_id = secrets.token_hex(16)
+            session_message = "WB-SESSION-V1\n%s\n%s\n%s\n%s" % (
+                slot, challenge_id, client_nonce, session_id
+            )
+            session_secret = hmac.new(
+                pair_secret, session_message.encode("utf-8"), hashlib.sha256
+            ).digest()
+            expires_at = now + SESSION_TTL
+            SESSIONS[session_id] = {
+                "secret": session_secret, "expiresAt": expires_at,
+                "peerIp": peer_ip, "nonces": {}
+            }
+
+        self._json(200, {
+            "ok": True, "sessionId": session_id,
+            "expiresAtMs": int(expires_at * 1000),
+            "serverTimeMs": int(now * 1000)
+        })
+
+    def _authorized(self, method, request_target, raw_body):
+        session_id = self.headers.get("X-WB-Session", "")
+        timestamp_text = self.headers.get("X-WB-Timestamp", "")
+        nonce = self.headers.get("X-WB-Nonce", "").lower()
+        signature = self.headers.get("X-WB-Signature", "").lower()
+        if not session_id or not timestamp_text or not nonce or not signature:
+            self._json(401, {
+                "ok": False,
+                "error": "browser session missing; open the one-time pairing link"
+            })
             return False
+        if not re.fullmatch(r"[0-9a-f]{32}", session_id):
+            self._json(401, {"ok": False, "error": "invalid browser session"})
+            return False
+        if not re.fullmatch(r"[0-9a-f]{32}", nonce) or not re.fullmatch(r"[0-9a-f]{64}", signature):
+            self._json(401, {"ok": False, "error": "invalid request signature"})
+            return False
+        try:
+            timestamp_ms = int(timestamp_text)
+        except ValueError:
+            self._json(401, {"ok": False, "error": "invalid request timestamp"})
+            return False
+
+        now = time.time()
+        now_ms = int(now * 1000)
+        if abs(now_ms - timestamp_ms) > REQUEST_SKEW_MS:
+            self._json(401, {"ok": False, "error": "request timestamp expired"})
+            return False
+
+        with AUTH_LOCK:
+            session = SESSIONS.get(session_id)
+            if not session or session["expiresAt"] < now:
+                SESSIONS.pop(session_id, None)
+                self._json(401, {"ok": False, "error": "browser session expired; pair again"})
+                return False
+            if session["peerIp"] != self.client_address[0]:
+                self._json(403, {"ok": False, "error": "browser session is bound to another client"})
+                return False
+            body_hash = hashlib.sha256(raw_body).hexdigest()
+            canonical = "%s\n%s\n%s\n%s\n%s" % (
+                method.upper(), request_target, timestamp_text, nonce, body_hash
+            )
+            expected = hmac.new(session["secret"], canonical.encode("utf-8"), hashlib.sha256).hexdigest()
+            if not hmac.compare_digest(expected, signature):
+                self._json(401, {"ok": False, "error": "request signature rejected"})
+                return False
+
+            nonce_map = session["nonces"]
+            cutoff = now - NONCE_TTL
+            for old_nonce in list(nonce_map.keys()):
+                if nonce_map[old_nonce] < cutoff:
+                    del nonce_map[old_nonce]
+            if nonce in nonce_map:
+                self._json(409, {"ok": False, "error": "replayed request rejected"})
+                return False
+            if len(nonce_map) >= MAX_NONCES_PER_SESSION:
+                self._json(429, {"ok": False, "error": "request nonce capacity reached; reconnect"})
+                return False
+            nonce_map[nonce] = now
         return True
 
     def do_OPTIONS(self):
@@ -464,8 +617,9 @@ class BridgeHandler(__import__("http.server", fromlist=["BaseHTTPRequestHandler"
         path = parsed.path
         qs = urllib.parse.parse_qs(parsed.query)
         if path.startswith("/api/v1/"):
-            if path != "/api/v1/health" and not self._authorized():
-                return
+            if path not in ("/api/v1/health", "/api/v1/auth/challenge"):
+                if not self._authorized("GET", self.path, b""):
+                    return
             try:
                 self._get_api(path, qs)
             except Exception as exc:
@@ -476,10 +630,12 @@ class BridgeHandler(__import__("http.server", fromlist=["BaseHTTPRequestHandler"
     def do_POST(self):
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
-        if path.startswith("/api/v1/") and not self._authorized():
-            return
         try:
-            body = self._body()
+            raw = self._raw_body()
+            if path.startswith("/api/v1/") and path != "/api/v1/auth/pair":
+                if not self._authorized("POST", self.path, raw):
+                    return
+            body = self._body(raw)
             self._post_api(path, body)
         except Exception as exc:
             self._json(400, {"ok": False, "error": str(exc)})
@@ -510,11 +666,15 @@ class BridgeHandler(__import__("http.server", fromlist=["BaseHTTPRequestHandler"
         self._bytes(200, data, ctype or "application/octet-stream")
 
     def _get_api(self, path, qs):
+        if path == "/api/v1/auth/challenge":
+            self._auth_challenge()
+            return
         if path == "/api/v1/health":
             self._json(200, {
-                "ok": True, "version": VERSION, "platform": platform.platform(),
-                "python": platform.python_version(), "pid": os.getpid(),
-                "uptimeSec": int(time.time() - STARTED), "authRequired": bool(AUTH_TOKEN),
+                "ok": True, "version": VERSION, "authRequired": True,
+                "authMode": "hmac-sha256-v1",
+                "uptimeSec": int(time.time() - STARTED),
+                "os": "windows" if _is_windows() else "posix",
                 "capabilities": ["filesystem", "terminal", "processes", "apps", "browser"]
             })
             return
@@ -604,6 +764,30 @@ class BridgeHandler(__import__("http.server", fromlist=["BaseHTTPRequestHandler"
         self._json(404, {"ok": False, "error": "unknown endpoint: " + path})
 
     def _post_api(self, path, body):
+        if path == "/api/v1/auth/pair":
+            self._pair(body)
+            return
+        if path == "/api/v1/auth/pair-link":
+            slot = str(body.get("slot") or "")
+            if slot not in ("pc", "mumu"):
+                self._json(400, {"ok": False, "error": "slot must be pc or mumu"})
+                return
+            session_id = self.headers.get("X-WB-Session", "")
+            with AUTH_LOCK:
+                session = SESSIONS.get(session_id)
+                if not session or session["expiresAt"] < time.time():
+                    self._json(401, {"ok": False, "error": "browser session expired; pair again"})
+                    return
+                pair_nonce = secrets.token_hex(16)
+                pair_message = "WB-PAIR-LINK-V1\n%s\n%s\n%s" % (slot, pair_nonce, session_id)
+                pair_secret = hmac.new(
+                    session["secret"], pair_message.encode("utf-8"), hashlib.sha256
+                ).digest()
+                expires_at = time.time() + PAIR_TTL
+                PAIR_CODES[slot] = {"secret": pair_secret, "expiresAt": expires_at}
+            self._json(200, {"ok": True, "slot": slot, "pairNonce": pair_nonce,
+                             "expiresAtMs": int(expires_at * 1000)})
+            return
         if path == "/api/v1/commands":
             result = _start_task(
                 str(body.get("command") or ""), str(body.get("shell") or "ps"),
@@ -710,23 +894,50 @@ def _configure_log(path):
 
 
 def main():
-    global AUTH_TOKEN, STATIC_ROOT
+    global PAIR_CODES, CHALLENGES, SESSIONS, STATIC_ROOT
     parser = argparse.ArgumentParser(description="Web Bridge standalone workstation")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=18999)
     parser.add_argument("--root", default="")
-    parser.add_argument("--token", default="")
+    parser.add_argument("--pair-file", default="")
     parser.add_argument("--log-file", default="")
     args = parser.parse_args()
-    AUTH_TOKEN = str(args.token or "").strip()
     if args.root:
         STATIC_ROOT = Path(args.root).resolve()
-    if args.host not in ("127.0.0.1", "localhost", "::1") and not AUTH_TOKEN:
-        parser.error("remote binding requires --token; use 127.0.0.1 for loopback-only mode")
+
+    pair_values = {}
+    supplied_pair_file = bool(args.pair_file)
+    if args.pair_file:
+        pair_path = Path(args.pair_file)
+        try:
+            pair_values = json.loads(pair_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            parser.error("could not read one-time pairing file: " + str(exc))
+        try:
+            pair_path.unlink()
+        except OSError:
+            pass
+    for slot in ("pc", "mumu"):
+        value = str(pair_values.get(slot) or secrets.token_hex(32)).lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", value):
+            parser.error("invalid one-time pairing code for " + slot)
+        pair_values[slot] = value
+
+    now = time.time()
+    PAIR_CODES = {
+        slot: {"secret": bytes.fromhex(value), "expiresAt": now + PAIR_TTL}
+        for slot, value in pair_values.items()
+    }
+    CHALLENGES = {}
+    SESSIONS = {}
     _configure_log(args.log_file)
     server = ThreadingHTTPServer((args.host, args.port), BridgeHandler)
-    print("[web-bridge %s] listening on http://%s:%s pid=%s auth=%s" %
-          (VERSION, args.host, args.port, os.getpid(), "on" if AUTH_TOKEN else "off"), flush=True)
+    print("[web-bridge %s] listening on http://%s:%s pid=%s auth=hmac-sha256-v1" %
+          (VERSION, args.host, args.port, os.getpid()), flush=True)
+    if not supplied_pair_file:
+        print("WB_URL_PC=http://127.0.0.1:%s/#pair=pc.%s" % (args.port, pair_values["pc"]), flush=True)
+        if args.host not in ("127.0.0.1", "localhost", "::1"):
+            print("WB_URL_MUMU=http://10.0.2.2:%s/#pair=mumu.%s" % (args.port, pair_values["mumu"]), flush=True)
     try:
         server.serve_forever(poll_interval=0.25)
     except KeyboardInterrupt:
