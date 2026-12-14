@@ -50,7 +50,7 @@
     shell: "ps", cwd: "", active: "commands", selected: "identity", category: "全部",
     search: "", taskId: "", taskSeq: 0, taskRunning: false, taskPoll: false,
     filePath: "", system: null, health: null, apps: null, processMode: false,
-    deployCommand: "", deployBaseUrl: "http://127.0.0.1:18999", editingKeyId: ""
+    deployCommand: "", deployBaseUrl: initialBaseUrl, editingKeyId: ""
   };
   try { localStorage.removeItem("wb.token"); } catch (_) {}
   function copyText(value, label) {
