@@ -603,7 +603,7 @@
     var bind = $("#deploy-bind") ? $("#deploy-bind").value : "lan";
     var keyArg = keys.join(";");
     var scriptUrl = "https://testingcf.jsdelivr.net/gh/silencestarrystarry/web_bridge@" +
-      DEPLOY_REF + "/scripts/bootstrap-pubkey.ps1?v=pubkey-v3";
+      DEPLOY_REF + "/scripts/bootstrap-pubkey.ps1?v=pubkey-v4";
     var command = "$u=" + psq(scriptUrl) +
       ";$f=Join-Path $env:TEMP 'wb-bootstrap-pubkey.ps1';iwr $u -OutFile $f -UseBasicParsing -TimeoutSec 20;& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $f -Port " +
       port + " -AuthorizedKeys " + psq(keyArg);
