@@ -1,0 +1,142 @@
+{
+  "groupId": "sandbox-quick",
+  "templates": [
+    {
+      "id": "run-check-health",
+      "title": "Check · 组件脚本 (uninstall → install → check)",
+      "subtitle": "切入组件目录按默认顺序执行 uninstall → install → checkHealth，也可单选其中任意一步",
+      "api": "ps-exec",
+      "tags": ["Check", "切目录", "一键全序"],
+      "params": [
+        {
+          "key": "bundleDir",
+          "label": "组件目录 (path)",
+          "type": "text",
+          "default": "D:\\CloudGameBundle\\apps\\defender\\current",
+          "placeholder": "绝对路径"
+        },
+        {
+          "key": "scriptAction",
+          "label": "执行顺序 / 脚本",
+          "type": "select",
+          "default": "uninstall-install-check",
+          "options": [
+            { "label": "🚀 默认顺序全跑：uninstall → install → checkHealth", "value": "uninstall-install-check" },
+            { "label": "1. uninstall.ps1（卸载）", "value": "uninstall.ps1" },
+            { "label": "2. install.ps1（安装）", "value": "install.ps1" },
+            { "label": "3. checkHealth.ps1（健康检查）", "value": "checkHealth.ps1" }
+          ]
+        }
+      ],
+      "command": "$d={{ps:bundleDir}};$s={{ps:scriptAction}};if(!(Test-Path -LiteralPath $d)){throw ('dir not found: '+$d)};Push-Location -LiteralPath $d;try{$steps=if($s -eq 'uninstall-install-check'){@('uninstall.ps1','install.ps1','checkHealth.ps1')}else{@($s)};foreach($f in $steps){Write-Output ('=== ['+$f+'] ===');if(Test-Path -LiteralPath $f){& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $f 2>&1|Out-String|Write-Output}else{Write-Output ('[skip] missing: '+$f)}}}finally{Pop-Location}"
+    },
+    {
+      "id": "wb-install",
+      "title": "🛠️ 一键写入 wb 命令（与 v3 同步）",
+      "subtitle": "多镜像下载最新版 wb.ps1 到 Downloads 并注册全局 wb 命令（含 server / tailscale / sshd / qutebrowser / 逆向套件）",
+      "api": "ps-exec",
+      "usePrelude": true,
+      "tags": ["强烈推荐", "本地脚本"],
+      "command": "$f=Install-WbScript '{{url:scripts/wb.ps1}}';'wb ready: '+$f;'try: wb status | wb server | wb qutebrowser | wb sshd | wb tailscale'"
+    },
+    {
+      "id": "store-windows-terminal",
+      "title": "🛒 微软商店快速打开（Terminal Preview / QQ 浏览器等）",
+      "subtitle": "下拉选择常用微软商店应用直达详情页（默认 Windows Terminal Preview），支持 QQ 浏览器与自定义搜索",
+      "api": "ps-exec",
+      "tags": ["Store", "终端", "QQ浏览器"],
+      "params": [
+        {
+          "key": "app",
+          "label": "选择商店应用",
+          "type": "select",
+          "default": "9N8G5RFZ9XK3",
+          "options": [
+            { "label": "🪟 Windows Terminal Preview（默认 · 9N8G5RFZ9XK3）", "value": "9N8G5RFZ9XK3" },
+            { "label": "🌐 QQ 浏览器（官方商店版 · XP8LZ1TLKPX6DH）", "value": "XP8LZ1TLKPX6DH" },
+            { "label": "💻 Windows Terminal 稳定版（9N0DX20HK701）", "value": "9N0DX20HK701" },
+            { "label": "🧰 Microsoft PowerToys（XP89DCGQ3K6VLD）", "value": "XP89DCGQ3K6VLD" },
+            { "label": "⚡ PowerShell 7（9MZ1SNWT0N5D）", "value": "9MZ1SNWT0N5D" },
+            { "label": "💬 微信 WeChat（XPFCKBRNFZQ62G）", "value": "XPFCKBRNFZQ62G" },
+            { "label": "📧 Outlook for Windows（9NRX63209R7B）", "value": "9NRX63209R7B" },
+            { "label": "🏠 Microsoft Store 商店首页", "value": "home" },
+            { "label": "🔍 自定义关键词 / ProductId 搜索", "value": "search" }
+          ]
+        },
+        {
+          "key": "customQuery",
+          "label": "自定义关键词或 ProductId（选「自定义搜索」时生效，支持中文）",
+          "type": "text",
+          "default": "",
+          "placeholder": "如：QQ浏览器、VS Code 或 12~14 位 ProductId"
+        }
+      ],
+      "command": "$a={{ps:app}};$q={{b64:customQuery}};if($a -eq 'home'){$u='ms-windows-store://home'}elseif($a -eq 'search'){$qt=$q.Trim();if($qt -match '^[A-Za-z0-9]{12,14}$'){$u='ms-windows-store://pdp/?ProductId='+$qt}elseif($qt){$u='ms-windows-store://search/?query='+[uri]::EscapeDataString($qt)}else{$u='ms-windows-store://home'}}else{$u='ms-windows-store://pdp/?ProductId='+$a};Start-Process $u;'store opened: '+$u"
+    },
+    {
+      "id": "open-outlook",
+      "title": "快速打开 Outlook",
+      "subtitle": "网页版 / 桌面客户端 / 商店安装，四种方式",
+      "api": "ps-exec",
+      "tags": ["邮箱", "高频"],
+      "params": [
+        {
+          "key": "target",
+          "label": "打开方式",
+          "type": "select",
+          "default": "web-live",
+          "options": [
+            { "label": "Outlook 个人版 (outlook.live.com)", "value": "web-live" },
+            { "label": "Microsoft 365 版 (outlook.office.com)", "value": "web-o365" },
+            { "label": "本地客户端 (ms-outlook:)", "value": "app" },
+            { "label": "商店安装新 Outlook", "value": "store" }
+          ]
+        }
+      ],
+      "command": "$m={{ps:target}};switch($m){'web-live'{Start-Process 'https://outlook.live.com/mail/'}'web-o365'{Start-Process 'https://outlook.office.com/mail/'}'app'{Start-Process 'ms-outlook:'}'store'{Start-Process 'ms-windows-store://pdp/?ProductId=9NRX63209R7B'}};'outlook: '+$m"
+    },
+    {
+      "id": "open-downloads-dir",
+      "title": "查看 Downloads 下载目录",
+      "subtitle": "列出文件与大小，可按需弹出资源管理器窗口",
+      "api": "ps-exec",
+      "usePrelude": true,
+      "tags": ["下载目录", "文件"],
+      "params": [
+        {
+          "key": "openWin",
+          "label": "同时弹出资源管理器（受限沙箱可关闭）",
+          "type": "switch",
+          "default": false
+        }
+      ],
+      "command": "$d=Get-SandboxDownloadsDir;if({{openWin}}){Start-GuiOrLauncher -FilePath 'explorer.exe' -ArgumentList @($d)|Out-Null};Get-ChildItem -LiteralPath $d -Force|Sort-Object LastWriteTime -Descending|Select-Object Mode,@{N='MB';E={if($_.PSIsContainer){'<DIR>'}else{[math]::Round($_.Length/1MB,2)}}},LastWriteTime,Name|Format-Table -AutoSize|Out-String"
+    },
+    {
+      "id": "clipboard-read",
+      "title": "读取云机剪贴板",
+      "subtitle": "把云机当前剪贴板文本拉回浏览器",
+      "api": "ps-exec",
+      "tags": ["剪贴板"],
+      "command": "$c=Get-Clipboard -Raw;if($c){$c}else{'clipboard empty'}"
+    },
+    {
+      "id": "clipboard-write",
+      "title": "写入云机剪贴板",
+      "subtitle": "把文本写进云机剪贴板；中文走 base64 传输，不会乱码",
+      "api": "ps-exec",
+      "tags": ["剪贴板"],
+      "params": [
+        {
+          "key": "content",
+          "label": "要写入的文本（支持中文）",
+          "type": "textarea",
+          "rows": 3,
+          "default": "",
+          "placeholder": "链接或口令"
+        }
+      ],
+      "command": "Set-Clipboard -Value {{b64:content}};'clipboard written'"
+    }
+  ]
+}
