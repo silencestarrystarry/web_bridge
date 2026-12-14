@@ -10,15 +10,42 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$authorizedKeyLines = @($AuthorizedKeys -split ';' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+$authorizedKeyLines = @(
+    $AuthorizedKeys -split '[;\r\n]+' |
+    ForEach-Object { $_.Trim() } |
+    Where-Object { $_ }
+)
 if ($authorizedKeyLines.Count -lt 1) {
     throw 'No SSH public keys supplied. Generate the deployment command from Web Bridge.'
 }
-foreach ($keyLine in $authorizedKeyLines) {
-    if ($keyLine -notmatch '^ecdsa-sha2-nistp256 [A-Za-z0-9+/=]+(?: [A-Za-z0-9._: -]{1,80})?$') {
-        throw 'Invalid key. Expected an SSH ecdsa-sha2-nistp256 public key.'
+$normalizedAuthorizedKeys = @()
+for ($index = 0; $index -lt $authorizedKeyLines.Count; $index++) {
+    $keyLine = [string]$authorizedKeyLines[$index]
+    $parts = $keyLine.Trim() -split '\s+', 3
+    if ($parts.Count -lt 2 -or $parts[0] -cne 'ecdsa-sha2-nistp256') {
+        throw ("Invalid SSH public key #{0}: expected ecdsa-sha2-nistp256." -f ($index + 1))
     }
+    if ($parts[1] -notmatch '^[A-Za-z0-9+/]+={0,2}$') {
+        throw ("Invalid SSH public key #{0}: malformed Base64 field." -f ($index + 1))
+    }
+    try {
+        $keyBytes = [Convert]::FromBase64String($parts[1])
+    } catch {
+        throw ("Invalid SSH public key #{0}: Base64 decoding failed." -f ($index + 1))
+    }
+    if ($keyBytes.Length -ne 104) {
+        throw ("Invalid SSH public key #{0}: unexpected P-256 key blob length." -f ($index + 1))
+    }
+    $comment = ''
+    if ($parts.Count -ge 3) {
+        $comment = [regex]::Replace($parts[2], '[^A-Za-z0-9._: -]', '_').Trim()
+        if ($comment.Length -gt 80) { $comment = $comment.Substring(0, 80) }
+    }
+    $normalized = $parts[0] + ' ' + $parts[1]
+    if ($comment) { $normalized += ' ' + $comment }
+    $normalizedAuthorizedKeys += $normalized
 }
+$authorizedKeyLines = $normalizedAuthorizedKeys
 
 function Find-Python {
     $candidates = @()
@@ -51,31 +78,54 @@ $errLog = Join-Path $root 'server-stderr.log'
 $authFile = Join-Path $root 'authorized_keys'
 $py = Find-Python
 
-# Health is public. Never reuse a legacy token server as if it supported SSH keys.
+# Reuse a current public-key server. Safely replace only a recognizable old Web Bridge process.
+$existing = $null
 try {
     $existing = Invoke-RestMethod -Uri ("http://127.0.0.1:{0}/api/v1/health" -f $Port) -TimeoutSec 2
-    if ($existing.ok) {
-        if ($existing.authMode -eq 'ssh-p256-ecdsa-sha256') {
-            Write-Output ("WB_ALREADY_RUNNING=http://127.0.0.1:{0}/" -f $Port)
-            Write-Output 'Use 部署与授权 > 添加公钥 to authorize another device without restarting.'
-            exit 0
-        }
-        throw ("An older Web Bridge or another service is using port {0}. Stop it manually (PID {1}), then rerun." -f $Port, $existing.pid)
+} catch {}
+if ($existing -and $existing.ok) {
+    if ($existing.authMode -eq 'ssh-p256-ecdsa-sha256') {
+        Write-Output ("WB_ALREADY_RUNNING=http://127.0.0.1:{0}/" -f $Port)
+        Write-Output 'Use 部署与授权 > 添加公钥 to authorize another device without restarting.'
+        exit 0
     }
-} catch {
-    if ($_.Exception.Message -like 'An older Web Bridge*') { throw }
+    $oldPid = [int]$existing.pid
+    $oldProcess = $null
+    try { $oldProcess = Get-CimInstance Win32_Process -Filter ("ProcessId = {0}" -f $oldPid) -ErrorAction Stop } catch {}
+    if (-not $oldProcess) {
+        try { $oldProcess = Get-WmiObject Win32_Process -Filter ("ProcessId = {0}" -f $oldPid) -ErrorAction Stop } catch {}
+    }
+    $oldCommandLine = if ($oldProcess) { [string]$oldProcess.CommandLine } else { '' }
+    if ($oldPid -le 0 -or $oldCommandLine -notmatch '(?i)wb_server(?:-pubkey)?\.py') {
+        throw ("Port {0} is occupied by an older or unrelated service (PID {1}). It was not stopped automatically. Inspect it, then run Stop-Process -Id {1}." -f $Port, $oldPid)
+    }
+    Stop-Process -Id $oldPid -Force -ErrorAction Stop
+    $portReleased = $false
+    for ($wait = 0; $wait -lt 20; $wait++) {
+        Start-Sleep -Milliseconds 250
+        try {
+            $null = Invoke-RestMethod -Uri ("http://127.0.0.1:{0}/api/v1/health" -f $Port) -TimeoutSec 1
+        } catch {
+            $portReleased = $true
+            break
+        }
+    }
+    if (-not $portReleased) {
+        throw ("Stopped old Web Bridge PID {0}, but port {1} is still responding. Inspect the listener before retrying." -f $oldPid, $Port)
+    }
+    Write-Output ("WB_STOPPED_OLD_SERVER_PID={0}" -f $oldPid)
 }
 
 $asset = 'dist/wb_server-pubkey.py'
 $assetRef = 'workstation-rebuild'
 $branch = 'workstation-rebuild'
 $urls = @(
-    ($BaseUrl.TrimEnd('/') + '/' + $asset + '?v=pubkey-v5'),
-    ('https://testingcf.jsdelivr.net/gh/silencestarrystarry/web_bridge@' + $branch + '/' + $asset + '?v=pubkey-v5'),
-    ('https://fastly.jsdelivr.net/gh/silencestarrystarry/web_bridge@' + $branch + '/' + $asset + '?v=pubkey-v5'),
-    ('https://cdn.jsdelivr.net/gh/silencestarrystarry/web_bridge@' + $assetRef + '/' + $asset + '?v=pubkey-v5'),
-    ('https://gcore.jsdelivr.net/gh/silencestarrystarry/web_bridge@' + $assetRef + '/' + $asset + '?v=pubkey-v5'),
-    ('https://raw.githubusercontent.com/silencestarrystarry/web_bridge/' + $assetRef + '/' + $asset + '?v=pubkey-v5')
+    ($BaseUrl.TrimEnd('/') + '/' + $asset + '?v=pubkey-v6'),
+    ('https://testingcf.jsdelivr.net/gh/silencestarrystarry/web_bridge@' + $branch + '/' + $asset + '?v=pubkey-v6'),
+    ('https://fastly.jsdelivr.net/gh/silencestarrystarry/web_bridge@' + $branch + '/' + $asset + '?v=pubkey-v6'),
+    ('https://cdn.jsdelivr.net/gh/silencestarrystarry/web_bridge@' + $assetRef + '/' + $asset + '?v=pubkey-v6'),
+    ('https://gcore.jsdelivr.net/gh/silencestarrystarry/web_bridge@' + $assetRef + '/' + $asset + '?v=pubkey-v6'),
+    ('https://raw.githubusercontent.com/silencestarrystarry/web_bridge/' + $assetRef + '/' + $asset + '?v=pubkey-v6')
 ) | Select-Object -Unique
 
 $tmp = $server + '.download'
