@@ -1,0 +1,125 @@
+# Web Bridge bootstrapper. Keep this short-running: no long health-check loop.
+param(
+    [int]$Port = 18999,
+    [string]$BaseUrl = 'https://testingcf.jsdelivr.net/gh/silencestarrystarry/web_bridge@workstation-rebuild/',
+    [switch]$LoopbackOnly
+)
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+function Find-Python {
+    $candidates = @()
+    $cmd = Get-Command python.exe -ErrorAction SilentlyContinue
+    if ($cmd -and $cmd.Source) { $candidates += $cmd.Source }
+    $candidates += @(
+        (Join-Path $HOME 'scoop\apps\python\current\python.exe'),
+        'D:\python37\python.exe',
+        'C:\Python313\python.exe',
+        'C:\Python312\python.exe',
+        'C:\Python311\python.exe',
+        'C:\Python310\python.exe'
+    )
+    foreach ($candidate in ($candidates | Select-Object -Unique)) {
+        if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+        try {
+            $version = & $candidate -c "import sys; print(sys.version_info[0])" 2>$null
+            if ($LASTEXITCODE -eq 0 -and $version -and $version.Trim() -eq '3') { return $candidate }
+        } catch {}
+    }
+    throw 'Python 3 was not found. Install Python 3 or set it on PATH.'
+}
+
+$root = Join-Path $env:LOCALAPPDATA 'WebBridge'
+New-Item -ItemType Directory -Force -Path $root | Out-Null
+$server = Join-Path $root 'wb_server.py'
+$log = Join-Path $root 'server.log'
+$outLog = Join-Path $root 'server-stdout.log'
+$errLog = Join-Path $root 'server-stderr.log'
+$py = Find-Python
+
+# Reuse an existing Web Bridge instance; never kill an unrelated listener.
+try {
+    $existing = Invoke-RestMethod -Uri ("http://127.0.0.1:{0}/api/v1/health" -f $Port) -TimeoutSec 2
+    if ($existing.ok) {
+        Write-Output ("WB_ALREADY_RUNNING=http://127.0.0.1:{0}/" -f $Port)
+        exit 0
+    }
+} catch {}
+
+# Download exactly one self-contained server bundle, not a directory of loose assets.
+$asset = 'dist/wb_server.py'
+$bases = @(
+    $BaseUrl.TrimEnd('/') + '/',
+    'https://fastly.jsdelivr.net/gh/silencestarrystarry/web_bridge@workstation-rebuild/',
+    'https://raw.githubusercontent.com/silencestarrystarry/web_bridge/workstation-rebuild/'
+) | Select-Object -Unique
+$tmp = $server + '.download'
+$downloaded = $false
+foreach ($base in $bases) {
+    $uri = $base + $asset
+    Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+    try {
+        $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
+        if ($curl) {
+            & curl.exe -fsSL --connect-timeout 5 --max-time 15 --ssl-no-revoke $uri -o $tmp 2>$null
+            if ($LASTEXITCODE -ne 0) { throw 'curl download failed' }
+        } else {
+            Invoke-WebRequest -Uri $uri -OutFile $tmp -UseBasicParsing -TimeoutSec 15
+        }
+        if ((Test-Path -LiteralPath $tmp) -and (Get-Item -LiteralPath $tmp).Length -gt 20000) {
+            $downloaded = $true
+            break
+        }
+    } catch {}
+}
+if (-not $downloaded) {
+    Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+    throw 'Could not download the standalone server bundle. Check CDN/network access and retry.'
+}
+Move-Item -LiteralPath $tmp -Destination $server -Force
+
+# A random token is mandatory because the default bootstrap binds for MuMu/LAN access.
+$token = ''
+$bindHost = '0.0.0.0'
+if ($LoopbackOnly) {
+    $bindHost = '127.0.0.1'
+} else {
+    $bytes = New-Object byte[] 24
+    $rng = New-Object System.Security.Cryptography.RNGCryptoServiceProvider
+    $rng.GetBytes($bytes)
+    $rng.Dispose()
+    $token = ([BitConverter]::ToString($bytes)).Replace('-', '').ToLowerInvariant()
+}
+
+# WMI starts the daemon outside the TaskManager request process tree where available.
+# The fallback is Start-Process without -Wait; neither path waits for serve_forever().
+$argLine = '"' + $server + '" --host ' + $bindHost + ' --port ' + $Port
+if ($token) { $argLine += ' --token "' + $token + '"' }
+$argLine += ' --log-file "' + $log + '"'
+$commandLine = '"' + $py + '" ' + $argLine
+$processId = 0
+$method = ''
+try {
+    $processClass = [wmiclass]'Win32_Process'
+    $result = $processClass.Create($commandLine, $root, $null)
+    if ($result -and $result.ReturnValue -eq 0 -and $result.ProcessId) {
+        $processId = [int]$result.ProcessId
+        $method = 'WMI'
+    }
+} catch {}
+
+if (-not $processId) {
+    $process = Start-Process -FilePath $py -ArgumentList $argLine -WorkingDirectory $root -WindowStyle Hidden -RedirectStandardOutput $outLog -RedirectStandardError $errLog -PassThru
+    $processId = $process.Id
+    $method = 'Start-Process'
+}
+
+Write-Output 'WB_START_REQUEST_ACCEPTED=1'
+Write-Output ("WB_PID={0}" -f $processId)
+Write-Output ("WB_METHOD={0}" -f $method)
+Write-Output ("WB_URL_PC=http://127.0.0.1:{0}/" -f $Port)
+Write-Output ("WB_URL_MUMU=http://10.0.2.2:{0}/" -f $Port)
+if ($token) { Write-Output ("WB_TOKEN={0}" -f $token) }
+Write-Output ("WB_LOG={0}" -f $log)
+Write-Output 'The server starts independently. Open the URL above and enter WB_TOKEN in Settings when prompted.'

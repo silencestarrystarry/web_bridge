@@ -1,0 +1,24 @@
+name: Workstation CI
+on:
+  push:
+    branches: [workstation-rebuild]
+  pull_request:
+    branches: [workstation-rebuild]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Build standalone bundle
+        run: python scripts/build.py
+      - name: Compile Python
+        run: python -m py_compile server/wb_server.py dist/wb_server.py
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Check frontend syntax
+        run: node --check web/app.js
