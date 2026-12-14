@@ -1,0 +1,2897 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Web Bridge v3 Local Agent Server (Zero external dependencies, Python 3.7+)
+
+Provides a universal, standalone Windows/cross-platform HTTP + SSE backend so the
+Web Desktop & Terminal UI works completely independently of TaskManager (59997):
+  - Same-origin static UI hosting (eliminates MuMu Mixed-Content / CORS / iframe / CDN issues)
+  - Real-time streaming PowerShell / CMD execution via SSE + process termination
+  - Full Web File Manager & Editor API (drives, list, read/write with encoding, upload, download, mkdir, rename, delete)
+  - Detached Application Launcher & Installed Apps Scanner (zero Explorer dependency)
+  - Running Process Monitor & Kill API
+  - Host Clipboard Read / Write API
+
+Usage:
+  python wb_server.py --host 0.0.0.0 --port 18999 [--root <web-bridge-dir>] [--token <optional-token>]
+"""
+
+import argparse
+import base64
+import concurrent.futures
+import ctypes
+import glob
+import http.server
+import json
+import mimetypes
+import os
+import platform
+import queue
+import re
+import shutil
+import socketserver
+import string
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+import zipfile
+from pathlib import Path
+
+SERVER_VERSION = "4.4.0"
+STARTED_AT = time.time()
+LISTEN_PORT = 18999
+KEEPER_PORT = 18998
+
+SECRET_PATTERNS = [
+    (re.compile(r"tskey-(?:auth|api|client)-[A-Za-z0-9_-]{8,}", re.IGNORECASE), "tskey-***REDACTED***"),
+    (re.compile(r"\b(?:ghp|gho|ghu|ghs)_[A-Za-z0-9]{20,}\b"), "ghp_***REDACTED***"),
+    (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"), "github_pat_***REDACTED***"),
+    (re.compile(r"(-Token\s+['\"]?)([^'\"\s]+)(['\"]?)", re.IGNORECASE), r"\1***REDACTED***\3"),
+    (re.compile(r"(X-WB-Token\s*[:=]\s*)([^\s\"']+)", re.IGNORECASE), r"\1***REDACTED***"),
+    (re.compile(r"(Bearer\s+)([A-Za-z0-9._~+/=-]{8,})", re.IGNORECASE), r"\1***REDACTED***"),
+]
+
+
+def redact_secrets(text: str) -> str:
+    if not text:
+        return text
+    out = str(text)
+    for pat, repl in SECRET_PATTERNS:
+        out = pat.sub(repl, out)
+    return out
+
+# Active running processes/tasks keyed by task_id -> {proc, cancel, procs, cwd, started_at}
+ACTIVE_TASKS = {}
+ACTIVE_TASKS_LOCK = threading.Lock()
+MSI_INSTALL_LOCK = threading.Lock()
+SYSTEM_APPS_CACHE = {"ts": 0.0, "data": None}
+SYSTEM_APPS_LOCK = threading.Lock()
+
+# Optional bearer token (disabled by default for local loopback/emulator frictionless use)
+AUTH_TOKEN = ""
+STATIC_ROOT = Path(__file__).resolve().parent.parent
+
+# Stage 2/3 WebOS Runtime managers (initialized in init_webos_runtime)
+STATE_STORE = None
+JOB_MANAGER = None
+SERVICE_MANAGER = None
+PLUGIN_MANAGER = None
+IGNITION_MANAGER = None
+WEBOS_RUNTIME_MOD = None
+
+
+def build_plugin_ctx(port: int = None) -> dict:
+    p = int(port or LISTEN_PORT)
+    return {
+        "home": str(get_sandbox_user_home()),
+        "staticRoot": str(STATIC_ROOT),
+        "port": p,
+        "listenPort": p,
+        "keeperPort": KEEPER_PORT,
+        "isAdmin": is_admin(),
+        "serverVersion": SERVER_VERSION,
+        "getTailscaleStatus": lambda: get_tailscale_status(p),
+        "scanKnownApps": scan_known_apps,
+    }
+
+
+def deploy_software_items(
+    items: list,
+    profile: dict,
+    mode: str = "direct",
+    mirror: str = "https://ghfast.top/",
+    concurrency: int = 4,
+    auto_launch: bool = True,
+    log_cb=None,
+    cancel_ev: threading.Event = None,
+    child_procs: list = None,
+    child_lock: threading.Lock = None,
+    listen_port: int = None,
+) -> list:
+    """Reusable multi-threaded software installer + auto-configurer shared by /api/deploy/run and Ignition."""
+    mode = str(mode or "direct").lower()
+    concurrency = max(1, min(8, int(concurrency or 4)))
+    cancel_ev = cancel_ev or threading.Event()
+    child_procs = child_procs if child_procs is not None else []
+    child_lock = child_lock or threading.Lock()
+    port = int(listen_port or LISTEN_PORT)
+    prelude_path = STATIC_ROOT / "templates" / "prelude.ps1"
+    wb_url = f"http://127.0.0.1:{port}/scripts/wb.ps1"
+    profile_with_wb = {**(profile or {}), "wbUrl": wb_url}
+
+    def log(tag: str, msg: str):
+        if callable(log_cb):
+            log_cb(tag, msg)
+
+    def run_ps_with_prelude(ps_body: str, tag: str, timeout_sec: int = 600):
+        if cancel_ev.is_set():
+            raise RuntimeError("cancelled")
+        prelude_load = (
+            f". '{str(prelude_path).replace(chr(39), chr(39)*2)}'\r\n"
+            if prelude_path.is_file()
+            else ""
+        )
+        args, tmp_file = build_shell_command(prelude_load + ps_body, "ps")
+        try:
+            proc = subprocess.Popen(
+                args,
+                cwd=str(get_sandbox_user_home()),
+                env=get_process_env(),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                bufsize=0,
+            )
+            with child_lock:
+                child_procs.append(proc)
+            out_lines = []
+            while True:
+                line = proc.stdout.readline()
+                if not line:
+                    break
+                decoded = decode_console_line(line).rstrip("\r\n")
+                if decoded.strip():
+                    out_lines.append(decoded)
+                    log(tag, decoded)
+            rc = proc.wait(timeout=timeout_sec)
+            if rc != 0:
+                raise RuntimeError(f"PowerShell exit={rc}")
+            return "\n".join(out_lines)
+        finally:
+            try:
+                os.remove(tmp_file)
+            except OSError:
+                pass
+
+    def run_item_post_config(item: dict, installed_path: str, tag: str):
+        item_id = str(item.get("id") or "")
+        custom_script = str(item.get("postScript") or "")
+        prof_b64 = base64.b64encode(json.dumps(profile_with_wb, ensure_ascii=False).encode("utf-8")).decode("ascii")
+        cs_b64 = base64.b64encode(custom_script.encode("utf-8")).decode("ascii")
+        ps_code = (
+            f"$prof = ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{prof_b64}')) | ConvertFrom-Json)\n"
+            f"$cs = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{cs_b64}'))\n"
+            f"Apply-SoftwarePostConfig -Id '{item_id.replace(chr(39), chr(39)*2)}' -Profile $prof "
+            f"-InstalledPath '{installed_path.replace(chr(39), chr(39)*2)}' -CustomScript $cs -AutoLaunch:$false\n"
+        )
+        run_ps_with_prelude(ps_code, tag, timeout_sec=600)
+
+    def maybe_launch_item(item: dict, installed_path: str, tag: str):
+        should_launch = item.get("autoLaunch")
+        if should_launch is None:
+            should_launch = auto_launch
+        if not should_launch:
+            return
+        exe = str(item.get("launchExe") or "").strip() or installed_path or resolve_known_app_path(item.get("id"))
+        if not exe:
+            return
+        try:
+            res = launch_program(exe, args=item.get("launchArgs") or "")
+            log(tag, f"🚀 已启动: {exe}" + (f" (PID {res['pid']})" if res.get("pid") else ""))
+        except Exception as exc:
+            log(tag, f"⚠️ 自动启动跳过: {exc}")
+
+    def worker_direct(item: dict):
+        name = str(item.get("name") or item.get("id") or "app")
+        item_id = str(item.get("id") or "")
+        dir_spec = item.get("direct") or {}
+        dl_dir = get_downloads_dir()
+        home = get_sandbox_user_home()
+
+        if cancel_ev.is_set():
+            return (name, False, "已中止")
+
+        existing = resolve_known_app_path(item_id)
+        installed_path = existing
+        if existing:
+            log(name, f"已检测到安装路径: {existing}，跳过重复下载安装")
+        else:
+            dest_file = str(dir_spec.get("destFile") or f"{item_id}-setup.bin")
+            dl_path = dl_dir / dest_file
+            exp_type = str(dir_spec.get("type") or "ANY").upper()
+            min_bytes = int(dir_spec.get("minBytes") or 102400)
+            urls = expand_github_mirrors(str(dir_spec.get("url") or ""), mirror)
+            download_file_robust(urls, dl_path, expected_type=exp_type, min_bytes=min_bytes, log_cb=lambda m: log(name, m))
+
+            if cancel_ev.is_set():
+                return (name, False, "已中止")
+
+            if exp_type == "ZIP":
+                ex_rel = str(dir_spec.get("extractDir") or f"Tools\\{item_id}")
+                ex_dir = home / ex_rel
+                ex_dir.mkdir(parents=True, exist_ok=True)
+                log(name, f"正在解压至 {ex_dir} ...")
+                with zipfile.ZipFile(str(dl_path), "r") as zf:
+                    zf.extractall(str(ex_dir))
+                resolved_zip_exe = resolve_known_app_path(item_id)
+                if resolved_zip_exe:
+                    installed_path = resolved_zip_exe
+                else:
+                    exes = list(ex_dir.rglob("*.exe"))
+                    preferred = next((e for e in exes if item_id and item_id.lower() in e.stem.lower()), exes[0] if exes else None)
+                    installed_path = str(preferred) if preferred else str(ex_dir)
+                log(name, f"✅ 解压完成: {installed_path}")
+            elif exp_type == "MSI":
+                s_args = str(dir_spec.get("silentArgs") or "/qn /norestart").split()
+                log(name, "等待 Windows Installer 锁并静默安装 MSI ...")
+                with MSI_INSTALL_LOCK:
+                    if cancel_ev.is_set():
+                        return (name, False, "已中止")
+                    rc = subprocess.call(["msiexec.exe", "/i", str(dl_path)] + s_args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                if rc not in (0, 3010):
+                    raise RuntimeError(f"msiexec exit={rc}")
+                installed_path = resolve_known_app_path(item_id)
+                log(name, f"✅ MSI 安装完成 ({installed_path or 'OK'})")
+            else:
+                s_args_str = str(dir_spec.get("silentArgs") or "").strip()
+                if s_args_str:
+                    log(name, f"正在静默安装: {dl_path.name} {s_args_str}")
+                    proc = subprocess.Popen([str(dl_path)] + s_args_str.split(), cwd=str(dl_dir))
+                    with child_lock:
+                        child_procs.append(proc)
+                    rc = proc.wait(timeout=420)
+                    if rc != 0:
+                        raise RuntimeError(f"installer exit={rc}")
+                    installed_path = resolve_known_app_path(item_id)
+                    log(name, f"✅ 安装完成 ({installed_path or 'OK'})")
+                else:
+                    launch_program(str(dl_path))
+                    installed_path = resolve_known_app_path(item_id) or str(dl_path)
+                    log(name, f"✅ 已拉起安装向导: {dl_path.name}")
+
+        run_item_post_config(item, installed_path or "", name)
+        maybe_launch_item(item, installed_path or "", name)
+        return (name, True, "OK")
+
+    def worker_scoop_batch(scoop_items: list):
+        names = [str(it.get("name") or it.get("id")) for it in scoop_items]
+        log("Scoop", f"并行线程启动：准备安装 {len(scoop_items)} 个 Scoop 软件 ({', '.join(names)})")
+        buckets = ["main"]
+        pkgs = ["7zip", "dark"]
+        for it in scoop_items:
+            sc = it.get("scoop") or {}
+            b = str(sc.get("bucket") or "main")
+            p = str(sc.get("pkg") or "")
+            if b not in buckets:
+                buckets.append(b)
+            full_p = f"{b}/{p}" if b else p
+            if full_p and full_p not in pkgs:
+                pkgs.append(full_p)
+            if it.get("id") == "ghidra":
+                if "java" not in buckets:
+                    buckets.append("java")
+                if "java/temurin25-jdk" not in pkgs:
+                    pkgs.append("java/temurin25-jdk")
+        b_arr = ",".join("'" + b.replace("'", "''") + "'" for b in buckets)
+        p_arr = ",".join("'" + p.replace("'", "''") + "'" for p in pkgs)
+        m_esc = mirror.replace("'", "''")
+        ps_code = (
+            f"$s = Ensure-ScoopBucketsReady -BucketNames @({b_arr}) -PreferredMirror '{m_esc}'\n"
+            f"$ErrorActionPreference = 'Continue'\n"
+            f"& $s install --no-update-scoop @({p_arr}) 2>&1 | Out-String | Write-Output\n"
+        )
+        run_ps_with_prelude(ps_code, "Scoop", timeout_sec=900)
+        results = []
+        for it in scoop_items:
+            n = str(it.get("name") or it.get("id"))
+            try:
+                ip = resolve_known_app_path(it.get("id"))
+                run_item_post_config(it, ip, n)
+                maybe_launch_item(it, ip, n)
+                results.append((n, True, "OK"))
+            except Exception as exc:
+                log(n, f"❌ 配置失败: {exc}")
+                results.append((n, False, str(exc)))
+        return results
+
+    def worker_service(item: dict):
+        name = str(item.get("name") or item.get("id"))
+        log(name, "正在配置系统服务与环境...")
+        run_item_post_config(item, "", name)
+        return (name, True, "OK")
+
+    outcomes = []
+    # 1. Global user envVars
+    env_raw = str((profile or {}).get("envVars") or "").strip()
+    if env_raw:
+        env_lines = []
+        for line in env_raw.splitlines():
+            s = line.strip()
+            if not s or s.startswith("#") or "=" not in s:
+                continue
+            k, v = s.split("=", 1)
+            k, v = k.strip(), v.strip()
+            if k:
+                os.environ[k] = v
+                env_lines.append(
+                    f"[Environment]::SetEnvironmentVariable('{k.replace(chr(39), chr(39)*2)}',"
+                    f"'{v.replace(chr(39), chr(39)*2)}','User'); Write-Output 'env {k}={v}'"
+                )
+        if env_lines:
+            run_ps_with_prelude("\n".join(env_lines), "Env", timeout_sec=30)
+
+    # 2. Partition items
+    direct_items, scoop_items, service_items = [], [], []
+    for it in items:
+        iid = str(it.get("id") or "")
+        if iid == "openssh":
+            service_items.append(it)
+            continue
+        has_d = bool(it.get("direct") and it["direct"].get("url"))
+        has_s = bool(it.get("scoop") and it["scoop"].get("pkg"))
+        if mode == "scoop":
+            if has_s:
+                scoop_items.append(it)
+            elif has_d:
+                direct_items.append(it)
+        else:
+            if has_d:
+                direct_items.append(it)
+            elif has_s:
+                scoop_items.append(it)
+
+    # 3. Execute Direct items, Scoop batch, and Services IN PARALLEL
+    with concurrent.futures.ThreadPoolExecutor(max_workers=concurrency) as pool:
+        futs = []
+        for it in direct_items:
+            futs.append(("single", it.get("name") or it.get("id"), pool.submit(worker_direct, it)))
+        if scoop_items:
+            futs.append(("batch", "Scoop", pool.submit(worker_scoop_batch, scoop_items)))
+        for it in service_items:
+            futs.append(("single", it.get("name") or it.get("id"), pool.submit(worker_service, it)))
+
+        for kind, label, fut in futs:
+            try:
+                res = fut.result()
+                if kind == "batch":
+                    outcomes.extend(res)
+                else:
+                    outcomes.append(res)
+            except Exception as exc:
+                log(str(label), f"❌ 失败: {exc}")
+                outcomes.append((str(label), False, str(exc)))
+
+    # 4. Global post-deploy script
+    post_script = str((profile or {}).get("postScript") or "").strip()
+    if post_script and not cancel_ev.is_set():
+        log("PostScript", "执行全局收尾脚本...")
+        run_ps_with_prelude(post_script, "PostScript", timeout_sec=300)
+
+    return outcomes
+
+
+def init_webos_runtime():
+    global STATE_STORE, JOB_MANAGER, SERVICE_MANAGER, PLUGIN_MANAGER, IGNITION_MANAGER, WEBOS_RUNTIME_MOD
+    srv_dir = str(Path(__file__).resolve().parent)
+    if srv_dir not in sys.path:
+        sys.path.insert(0, srv_dir)
+    try:
+        import webos_runtime as wr
+        WEBOS_RUNTIME_MOD = wr
+        data_dir = wr.get_data_dir(get_sandbox_user_home())
+        STATE_STORE = wr.WorkspaceStateStore(data_dir)
+        JOB_MANAGER = wr.PersistentJobManager(data_dir)
+        SERVICE_MANAGER = wr.ManagedServiceManager(data_dir, get_process_env)
+        PLUGIN_MANAGER = wr.PluginManager(STATIC_ROOT / "server" / "plugins", data_dir / "plugins")
+        try:
+            import ignition_engine as ie
+            IGNITION_MANAGER = ie.IgnitionOrchestrator(
+                data_dir=data_dir,
+                static_root=STATIC_ROOT,
+                hooks={
+                    "state_store": STATE_STORE,
+                    "plugin_manager": PLUGIN_MANAGER,
+                    "service_manager": SERVICE_MANAGER,
+                    "msi_lock": MSI_INSTALL_LOCK,
+                    "build_shell_command": build_shell_command,
+                    "get_process_env": get_process_env,
+                    "get_sandbox_user_home": get_sandbox_user_home,
+                    "get_downloads_dir": get_downloads_dir,
+                    "decode_console_line": decode_console_line,
+                    "get_listen_port": lambda: LISTEN_PORT,
+                    "get_keeper_port": lambda: KEEPER_PORT,
+                    "is_admin": is_admin,
+                    "redact_secrets": redact_secrets,
+                    "find_tailscale_exe": find_tailscale_exe,
+                    "find_tailscaled_exe": find_tailscaled_exe,
+                    "get_userspace_tailscale_socket": get_userspace_tailscale_socket,
+                    "open_firewall_port": open_firewall_port,
+                    "get_tailscale_status": lambda: get_tailscale_status(LISTEN_PORT),
+                    "download_file_robust": download_file_robust,
+                    "scan_known_apps": scan_known_apps,
+                    "deploy_software_items": deploy_software_items,
+                    "get_plugin_ctx": lambda: build_plugin_ctx(LISTEN_PORT),
+                },
+            )
+        except Exception as exc:
+            try:
+                sys.stderr.write(f"[wb-server] ignition_engine unavailable: {exc}\n")
+            except Exception:
+                pass
+    except Exception as exc:
+        try:
+            sys.stderr.write(f"[wb-server] webos_runtime unavailable: {exc}\n")
+        except Exception:
+            pass
+
+
+def get_sandbox_user_home() -> Path:
+    cg = Path(r"C:\Users\cloudgame0")
+    if cg.is_dir():
+        return cg
+    return Path.home()
+
+
+def get_downloads_dir() -> Path:
+    d = get_sandbox_user_home() / "Downloads"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def is_admin() -> bool:
+    if os.name != "nt":
+        return os.geteuid() == 0
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
+def decode_bytes_smart(raw: bytes):
+    """Decode bytes cleanly, detecting BOM / UTF-8 / UTF-16 / GBK fallback."""
+    if raw.startswith(b"\xef\xbb\xbf"):
+        return raw[3:].decode("utf-8", errors="replace"), "utf-8-bom"
+    if raw.startswith(b"\xff\xfe") or raw.startswith(b"\xfe\xff"):
+        return raw.decode("utf-16", errors="replace"), "utf-16"
+    try:
+        return raw.decode("utf-8"), "utf-8"
+    except UnicodeDecodeError:
+        try:
+            return raw.decode("gb18030"), "gbk"
+        except UnicodeDecodeError:
+            return raw.decode("utf-8", errors="replace"), "utf-8"
+
+
+def decode_console_line(raw: bytes) -> str:
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode("gb18030", errors="replace")
+
+
+def list_windows_drives():
+    drives = []
+    if os.name != "nt":
+        total, used, free = shutil.disk_usage("/")
+        return [{"path": "/", "label": "/", "totalGb": round(total / 1e9, 1), "freeGb": round(free / 1e9, 1)}]
+    bitmask = ctypes.windll.kernel32.GetLogicalDrives()
+    for i, letter in enumerate(string.ascii_uppercase):
+        if bitmask & (1 << i):
+            p = f"{letter}:\\"
+            info = {"path": p, "label": f"{letter}:", "totalGb": None, "freeGb": None}
+            try:
+                usage = shutil.disk_usage(p)
+                info["totalGb"] = round(usage.total / (1024 ** 3), 1)
+                info["freeGb"] = round(usage.free / (1024 ** 3), 1)
+            except OSError:
+                pass
+            drives.append(info)
+    return drives
+
+
+def get_quick_bookmarks():
+    home = get_sandbox_user_home()
+    candidates = [
+        ("Downloads", home / "Downloads"),
+        ("User Home", home),
+        ("Desktop", home / "Desktop"),
+        ("Scoop", home / "scoop"),
+        ("Tools", home / "Tools"),
+        ("CloudGameBundle", Path(r"D:\CloudGameBundle")),
+        ("D: Drive", Path(r"D:\\")),
+        ("C: Drive", Path(r"C:\\")),
+    ]
+    out = []
+    for name, p in candidates:
+        if p.exists():
+            out.append({"name": name, "path": str(p)})
+    return out
+
+
+def scan_known_apps():
+    home = get_sandbox_user_home()
+    pf = os.environ.get("ProgramFiles", r"C:\Program Files")
+    pf86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+    local = os.environ.get("LOCALAPPDATA", str(home / "AppData" / "Local"))
+    shims = home / "scoop" / "shims"
+    apps_dir = home / "scoop" / "apps"
+
+    registry = [
+        ("wt", "Windows Terminal", "Terminal", [
+            os.path.join(local, r"Microsoft\WindowsApps\wt.exe"),
+        ]),
+        ("wezterm", "WezTerm", "Terminal", [
+            os.path.join(pf, r"WezTerm\wezterm-gui.exe"),
+            os.path.join(pf, r"WezTerm\wezterm.exe"),
+            str(apps_dir / "wezterm" / "current" / "wezterm-gui.exe"),
+            str(shims / "wezterm-gui.exe"),
+            str(shims / "wezterm.exe"),
+        ]),
+        ("powershell", "Windows PowerShell", "Terminal", [
+            os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), r"System32\WindowsPowerShell\v1.0\powershell.exe"),
+        ]),
+        ("cmd", "Command Prompt", "Terminal", [
+            os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), r"System32\cmd.exe"),
+        ]),
+        ("nvim", "Neovim", "Editor", [
+            os.path.join(pf, r"Neovim\bin\nvim.exe"),
+            str(apps_dir / "neovim" / "current" / "bin" / "nvim.exe"),
+            str(shims / "nvim.exe"),
+        ]),
+        ("yazi", "Yazi File Manager", "Tools", [
+            str(shims / "yazi.exe"),
+            str(home / "Tools" / "yazi" / "*" / "yazi.exe"),
+            str(home / "Tools" / "yazi" / "yazi.exe"),
+        ]),
+        ("7zip", "7-Zip File Manager", "Tools", [
+            os.path.join(pf, r"7-Zip\7zFM.exe"),
+            str(apps_dir / "7zip" / "current" / "7zFM.exe"),
+        ]),
+        ("lightwan", "LightWAN", "Network", [
+            os.path.join(pf, r"LightWAN\LightWAN.exe"),
+            os.path.join(pf86, r"LightWAN\LightWAN.exe"),
+        ]),
+        ("tailscale", "Tailscale", "Network", [
+            os.path.join(pf, r"Tailscale\tailscale-ipn.exe"),
+            str(apps_dir / "tailscale" / "current" / "tailscale-ipn.exe"),
+            str(shims / "tailscale-ipn.exe"),
+        ]),
+        ("ghidra", "Ghidra", "Analysis", [
+            str(apps_dir / "ghidra" / "current" / "ghidraRun.bat"),
+        ]),
+        ("x64dbg", "x64dbg", "Analysis", [
+            str(apps_dir / "x64dbg" / "current" / "release" / "x64" / "x64dbg.exe"),
+            str(shims / "x64dbg.exe"),
+        ]),
+        ("imhex", "ImHex", "Analysis", [
+            str(apps_dir / "imhex" / "current" / "ImHex.exe"),
+            os.path.join(pf, r"ImHex\imhex-gui.exe"),
+            str(shims / "imhex.exe"),
+        ]),
+        ("neohtop", "NeoHtop", "Monitor", [
+            os.path.join(local, r"Programs\neohtop\NeoHtop.exe"),
+            os.path.join(pf, r"NeoHtop\NeoHtop.exe"),
+            str(shims / "neohtop.exe"),
+        ]),
+        ("qutebrowser", "qutebrowser", "Browser", [
+            os.path.join(pf, r"qutebrowser\qutebrowser.exe"),
+            os.path.join(local, r"Programs\qutebrowser\qutebrowser.exe"),
+            str(home / "Tools" / "qutebrowser" / "qutebrowser.exe"),
+            str(home / "Tools" / "qutebrowser" / "*" / "qutebrowser.exe"),
+            str(apps_dir / "qutebrowser" / "current" / "qutebrowser.exe"),
+            str(shims / "qutebrowser.exe"),
+        ]),
+        ("chrome", "Google Chrome", "Browser", [
+            os.path.join(pf, r"Google\Chrome\Application\chrome.exe"),
+            os.path.join(pf86, r"Google\Chrome\Application\chrome.exe"),
+            os.path.join(local, r"Google\Chrome\Application\chrome.exe"),
+        ]),
+        ("edge", "Microsoft Edge", "Browser", [
+            os.path.join(pf86, r"Microsoft\Edge\Application\msedge.exe"),
+            os.path.join(pf, r"Microsoft\Edge\Application\msedge.exe"),
+        ]),
+        ("qqbrowser", "QQ 浏览器", "Browser", [
+            os.path.join(pf86, r"Tencent\QQBrowser\QQBrowser.exe"),
+            os.path.join(pf, r"Tencent\QQBrowser\QQBrowser.exe"),
+            os.path.join(local, r"Tencent\QQBrowser\QQBrowser.exe"),
+        ]),
+        ("notepad", "Notepad", "Editor", [
+            os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), r"System32\notepad.exe"),
+        ]),
+    ]
+
+    results = []
+    for app_id, name, category, patterns in registry:
+        found_path = None
+        for pat in patterns:
+            if "*" in pat:
+                matches = glob.glob(pat)
+                if matches:
+                    found_path = matches[0]
+                    break
+            elif os.path.isfile(pat):
+                found_path = pat
+                break
+        results.append({
+            "id": app_id,
+            "name": name,
+            "category": category,
+            "installed": bool(found_path),
+            "path": found_path or "",
+        })
+
+    # Also discover Scoop-installed apps dynamically
+    scoop_apps = []
+    if apps_dir.is_dir():
+        for entry in sorted(apps_dir.iterdir()):
+            if entry.is_dir() and entry.name != "scoop":
+                cur = entry / "current"
+                if cur.is_dir():
+                    scoop_apps.append({"name": entry.name, "dir": str(cur)})
+
+    return {"known": results, "scoop": scoop_apps}
+
+
+_SKIP_EXE_RE = re.compile(
+    r"(unins|uninst|uninstall|msiexec|setup|updater|update|crashpad|crashreport|helper|elevat|service|daemon|redist|vcredist)",
+    re.IGNORECASE,
+)
+
+
+def _normalize_app_key(name: str) -> str:
+    return re.sub(r"[^a-z0-9\u4e00-\u9fff]+", "", str(name or "").lower())
+
+
+def _extract_exe_from_icon(display_icon: str) -> str:
+    raw = str(display_icon or "").strip()
+    if not raw:
+        return ""
+    if raw.startswith('"'):
+        end_q = raw.find('"', 1)
+        if end_q > 1:
+            raw = raw[1:end_q]
+    else:
+        raw = re.sub(r",\s*-?\d+\s*$", "", raw).strip()
+    raw = os.path.expandvars(raw).strip('"').strip()
+    if not raw or not raw.lower().endswith(".exe"):
+        return ""
+    if _SKIP_EXE_RE.search(os.path.basename(raw)):
+        return ""
+    if os.path.isfile(raw):
+        return raw
+    return ""
+
+
+def _pick_exe_in_dir(install_dir: str, app_name: str = "") -> str:
+    if not install_dir or not os.path.isdir(install_dir):
+        return ""
+    base_low = os.path.abspath(install_dir).lower()
+    if base_low in (r"c:\windows", r"c:\windows\system32", r"c:\program files", r"c:\program files (x86)"):
+        return ""
+    tokens = [t for t in re.findall(r"[a-z0-9\u4e00-\u9fff]{2,}", str(app_name or "").lower())]
+    candidates = []
+    search_dirs = [install_dir]
+    for sub in ("bin", "Application", "app"):
+        sp = os.path.join(install_dir, sub)
+        if os.path.isdir(sp):
+            search_dirs.append(sp)
+    seen = set()
+    for d in search_dirs:
+        try:
+            with os.scandir(d) as it:
+                count = 0
+                for entry in it:
+                    count += 1
+                    if count > 45:
+                        break
+                    if not entry.name.lower().endswith(".exe"):
+                        continue
+                    if not entry.is_file():
+                        continue
+                    full = entry.path
+                    if full.lower() in seen:
+                        continue
+                    seen.add(full.lower())
+                    stem = os.path.splitext(entry.name)[0].lower()
+                    if _SKIP_EXE_RE.search(stem):
+                        continue
+                    score = 0
+                    for tok in tokens:
+                        if tok == stem:
+                            score += 50
+                        elif tok in stem or stem in tok:
+                            score += 18
+                    if d == install_dir:
+                        score += 5
+                    try:
+                        sz = entry.stat().st_size
+                    except OSError:
+                        sz = 0
+                    candidates.append((score, sz, full))
+        except OSError:
+            continue
+    if not candidates:
+        return ""
+    candidates.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    return candidates[0][2]
+
+
+def _scan_registry_installed_apps():
+    if os.name != "nt":
+        return []
+    try:
+        import winreg
+    except ImportError:
+        return []
+
+    roots = [
+        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+        (winreg.HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+        (winreg.HKEY_CURRENT_USER, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+    ]
+    out = []
+    seen_keys = set()
+
+    def _reg_str(k, field):
+        try:
+            v, _ = winreg.QueryValueEx(k, field)
+            return str(v).strip() if v is not None else ""
+        except OSError:
+            return ""
+
+    def _reg_int(k, field):
+        try:
+            v, _ = winreg.QueryValueEx(k, field)
+            return int(v)
+        except Exception:
+            return 0
+
+    for hive, sub_path in roots:
+        try:
+            root_key = winreg.OpenKey(hive, sub_path)
+        except OSError:
+            continue
+        try:
+            num_sub, _, _ = winreg.QueryInfoKey(root_key)
+            for idx in range(num_sub):
+                try:
+                    sub_name = winreg.EnumKey(root_key, idx)
+                    sk = winreg.OpenKey(root_key, sub_name)
+                except OSError:
+                    continue
+                try:
+                    name = _reg_str(sk, "DisplayName")
+                    if not name:
+                        continue
+                    if _reg_int(sk, "SystemComponent") == 1:
+                        continue
+                    if _reg_str(sk, "ParentKeyName"):
+                        continue
+                    rel_type = _reg_str(sk, "ReleaseType").lower()
+                    if rel_type in ("security update", "update", "hotfix", "update rollup"):
+                        continue
+                    low_name = name.lower()
+                    if low_name.startswith(("kb", "security update for", "update for windows", "windows driver package")):
+                        continue
+
+                    version = _reg_str(sk, "DisplayVersion")
+                    publisher = _reg_str(sk, "Publisher")
+                    install_loc = os.path.expandvars(_reg_str(sk, "InstallLocation")).strip('"').rstrip("\\")
+                    display_icon = _reg_str(sk, "DisplayIcon")
+                    uninstall_str = _reg_str(sk, "UninstallString")
+
+                    exe_path = _extract_exe_from_icon(display_icon)
+                    if not install_loc and exe_path:
+                        install_loc = os.path.dirname(exe_path)
+                    if not install_loc and uninstall_str:
+                        u_clean = uninstall_str.strip()
+                        if u_clean.startswith('"') and u_clean.find('"', 1) > 1:
+                            u_path = os.path.expandvars(u_clean[1:u_clean.find('"', 1)])
+                        else:
+                            u_path = os.path.expandvars(u_clean.split(" ")[0])
+                        if u_path and os.path.isfile(u_path):
+                            cand_dir = os.path.dirname(u_path)
+                            if cand_dir.lower() not in (r"c:\windows", r"c:\windows\system32", r"c:\windows\syswow64"):
+                                install_loc = cand_dir
+                    if not exe_path and install_loc and os.path.isdir(install_loc):
+                        exe_path = _pick_exe_in_dir(install_loc, name)
+
+                    dedup = _normalize_app_key(name)
+                    if not dedup or dedup in seen_keys:
+                        continue
+                    seen_keys.add(dedup)
+                    out.append({
+                        "id": "reg_" + dedup[:32],
+                        "name": name,
+                        "version": version,
+                        "publisher": publisher,
+                        "source": "registry",
+                        "category": "系统软件",
+                        "path": exe_path or install_loc or "",
+                        "launchTarget": exe_path,
+                        "installDir": install_loc if (install_loc and os.path.isdir(install_loc)) else (os.path.dirname(exe_path) if exe_path else ""),
+                        "canLaunch": bool(exe_path),
+                    })
+                finally:
+                    winreg.CloseKey(sk)
+        finally:
+            winreg.CloseKey(root_key)
+    return out
+
+
+def _scan_start_apps():
+    """Enumerate Windows Start Menu & Microsoft Store / UWP apps via Get-StartApps."""
+    if os.name != "nt":
+        return []
+    ps_script = (
+        "$ErrorActionPreference='SilentlyContinue';"
+        "$list = Get-StartApps | Sort-Object Name | Select-Object Name, AppID;"
+        "$list | ConvertTo-Json -Compress"
+    )
+    args, tmp = build_shell_command(ps_script, "ps")
+    try:
+        out = subprocess.check_output(args, stderr=subprocess.DEVNULL, env=get_process_env(), timeout=10)
+        text = decode_console_line(out).strip()
+        if not text:
+            return []
+        raw_items = json.loads(text)
+        if isinstance(raw_items, dict):
+            raw_items = [raw_items]
+        results = []
+        for it in raw_items:
+            name = str(it.get("Name") or "").strip()
+            app_id = str(it.get("AppID") or "").strip()
+            if not name or not app_id:
+                continue
+            low_n = name.lower()
+            if any(skip in low_n for skip in ("uninstall ", "卸载", "readme", "release notes", "help", "manual", "website")):
+                continue
+            is_uwp = ("!" in app_id) and (not os.path.isfile(app_id))
+            launch_target = app_id if os.path.isfile(app_id) else f"shell:AppsFolder\\{app_id}"
+            install_dir = os.path.dirname(app_id) if os.path.isfile(app_id) else ""
+            results.append({
+                "id": ("uwp_" if is_uwp else "start_") + _normalize_app_key(name)[:32],
+                "name": name,
+                "version": "",
+                "publisher": "Microsoft Store / UWP" if is_uwp else "Windows 开始菜单",
+                "source": "store" if is_uwp else "start",
+                "category": "商店/UWP" if is_uwp else "开始菜单",
+                "path": app_id,
+                "launchTarget": launch_target,
+                "installDir": install_dir,
+                "canLaunch": True,
+            })
+        return results
+    except Exception:
+        return []
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
+def scan_system_apps(force_refresh: bool = False):
+    """Full WebOS installed software scanner (Known + Scoop + Registry + Store/UWP + Start Menu) with 60s TTL cache."""
+    now = time.time()
+    if not force_refresh:
+        with SYSTEM_APPS_LOCK:
+            if SYSTEM_APPS_CACHE["data"] is not None and (now - SYSTEM_APPS_CACHE["ts"]) < 60.0:
+                cached = dict(SYSTEM_APPS_CACHE["data"])
+                stats = dict(cached.get("stats") or {})
+                stats["cached"] = True
+                cached["stats"] = stats
+                return cached
+
+    known_bundle = scan_known_apps()
+    home = get_sandbox_user_home()
+    shims_dir = home / "scoop" / "shims"
+
+    # Run Registry scan (pure Python winreg) and Start/Store scan (PowerShell) in parallel
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        f_reg = pool.submit(_scan_registry_installed_apps)
+        f_start = pool.submit(_scan_start_apps)
+        reg_apps = f_reg.result()
+        start_apps = f_start.result()
+
+    merged = {}
+    path_to_key = {}
+
+    def _upsert(entry: dict, priority: int):
+        key = _normalize_app_key(entry.get("name") or "")
+        if not key:
+            return
+        lt_norm = str(entry.get("launchTarget") or "").strip().lower()
+        if lt_norm and not lt_norm.startswith("shell:") and lt_norm in path_to_key:
+            key = path_to_key[lt_norm]
+        cur = merged.get(key)
+        if cur is None:
+            item = dict(entry)
+            item["_prio"] = priority
+            merged[key] = item
+            if lt_norm and not lt_norm.startswith("shell:"):
+                path_to_key[lt_norm] = key
+            return
+        # Enrich existing item with missing metadata or launch capability
+        if not cur.get("version") and entry.get("version"):
+            cur["version"] = entry["version"]
+        if (not cur.get("publisher") or cur["publisher"].startswith(("Windows ", "常用"))) and entry.get("publisher"):
+            cur["publisher"] = entry["publisher"]
+        if not cur.get("installDir") and entry.get("installDir"):
+            cur["installDir"] = entry["installDir"]
+        # Prefer launchable target, or higher-priority source
+        if (not cur.get("canLaunch") and entry.get("canLaunch")) or (
+            priority < cur.get("_prio", 99) and entry.get("canLaunch")
+        ):
+            cur["launchTarget"] = entry.get("launchTarget") or cur.get("launchTarget") or ""
+            cur["canLaunch"] = bool(cur["launchTarget"])
+            if cur["launchTarget"] and not cur["launchTarget"].lower().startswith("shell:"):
+                path_to_key[cur["launchTarget"].lower()] = key
+            if not cur.get("path"):
+                cur["path"] = entry.get("path") or ""
+            if priority < cur.get("_prio", 99):
+                cur["source"] = entry["source"]
+                cur["category"] = entry.get("category") or cur.get("category") or ""
+                cur["_prio"] = priority
+
+    # 1. Known installed apps (highest priority)
+    for k in known_bundle.get("known") or []:
+        if not k.get("installed") or not k.get("path"):
+            continue
+        _upsert({
+            "id": "known_" + k["id"],
+            "name": k["name"],
+            "version": "",
+            "publisher": "常用工具",
+            "source": "known",
+            "category": k.get("category") or "常用",
+            "path": k["path"],
+            "launchTarget": k["path"],
+            "installDir": os.path.dirname(k["path"]),
+            "canLaunch": True,
+        }, priority=1)
+
+    # 2. Scoop apps
+    for sc in known_bundle.get("scoop") or []:
+        sname = sc["name"]
+        sdir = sc["dir"]
+        shim_exe = shims_dir / f"{sname}.exe"
+        exe = str(shim_exe) if shim_exe.is_file() else _pick_exe_in_dir(sdir, sname)
+        _upsert({
+            "id": "scoop_" + _normalize_app_key(sname)[:32],
+            "name": sname,
+            "version": "",
+            "publisher": "Scoop",
+            "source": "scoop",
+            "category": "Scoop",
+            "path": exe or sdir,
+            "launchTarget": exe,
+            "installDir": sdir,
+            "canLaunch": bool(exe),
+        }, priority=2)
+
+    # 3. Store / UWP & Start Menu apps
+    for sa in start_apps:
+        _upsert(sa, priority=3 if sa.get("source") == "store" else 5)
+
+    # 4. Registry installed Win32 software
+    for ra in reg_apps:
+        _upsert(ra, priority=4)
+
+    system_list = []
+    for item in merged.values():
+        item.pop("_prio", None)
+        system_list.append(item)
+
+    src_order = {"known": 0, "store": 1, "scoop": 2, "registry": 3, "start": 4}
+    system_list.sort(key=lambda x: (not x.get("canLaunch"), src_order.get(x.get("source"), 9), str(x.get("name") or "").lower()))
+
+    counts = {"known": 0, "store": 0, "scoop": 0, "registry": 0, "start": 0}
+    for it in system_list:
+        s_key = it.get("source")
+        if s_key in counts:
+            counts[s_key] += 1
+
+    result = {
+        "known": known_bundle.get("known") or [],
+        "scoop": known_bundle.get("scoop") or [],
+        "systemApps": system_list,
+        "stats": {
+            "total": len(system_list),
+            "launchable": sum(1 for x in system_list if x.get("canLaunch")),
+            **counts,
+            "scannedAt": int(time.time()),
+            "cached": False,
+        },
+    }
+    with SYSTEM_APPS_LOCK:
+        SYSTEM_APPS_CACHE["ts"] = time.time()
+        SYSTEM_APPS_CACHE["data"] = result
+    return result
+
+
+def build_shell_command(command: str, shell: str = "ps"):
+    """Build subprocess args and optional temp script path (avoids 8191-char limit & UTF-8 mojibake)."""
+    shell_key = (shell or "ps").lower()
+    if shell_key == "cmd":
+        fd, tmp_path = tempfile.mkstemp(prefix="wb_cmd_", suffix=".cmd")
+        os.close(fd)
+        wrapped = "@echo off\r\nchcp 65001 >nul\r\n" + command.replace("\r\n", "\n").replace("\n", "\r\n") + "\r\n"
+        Path(tmp_path).write_bytes(wrapped.encode("utf-8"))
+        return ["cmd.exe", "/d", "/c", tmp_path], tmp_path
+
+    # Default: Windows PowerShell with UTF-8 BOM script file so Chinese/Unicode & multi-line scripts work 100%
+    fd, tmp_path = tempfile.mkstemp(prefix="wb_ps_", suffix=".ps1")
+    os.close(fd)
+    preamble = (
+        "[Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)\r\n"
+        "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)\r\n"
+        "$OutputEncoding = New-Object System.Text.UTF8Encoding($false)\r\n"
+    )
+    script_body = preamble + command.replace("\r\n", "\n").replace("\n", "\r\n") + "\r\n"
+    # UTF-8 with BOM so Windows PowerShell 5.1 parses UTF-8 reliably
+    Path(tmp_path).write_bytes(b"\xef\xbb\xbf" + script_body.encode("utf-8"))
+    return ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", tmp_path], tmp_path
+
+
+def get_process_env():
+    env = os.environ.copy()
+    home = get_sandbox_user_home()
+    extra_bins = [
+        str(home / "scoop" / "shims"),
+        str(home / "Tools" / "bin"),
+        str(home / "scoop" / "apps" / "python" / "current"),
+        str(home / "scoop" / "apps" / "python" / "current" / "Scripts"),
+        str(home / "scoop" / "apps" / "git" / "current" / "cmd"),
+        str(home / "scoop" / "apps" / "tailscale" / "current"),
+    ]
+    # Dynamically include portable tool dirs under ~/Tools (registry-independent recovery!)
+    tools_root = home / "Tools"
+    if tools_root.is_dir():
+        try:
+            for sub in tools_root.iterdir():
+                if sub.is_dir() and sub.name.lower() not in ("web-bridge", "web-bridge.prev", "web-bridge.staging", "bin"):
+                    extra_bins.append(str(sub))
+                    # Include one nested level for versioned portable zips (e.g. Tools\yazi\yazi-x86_64-...)
+                    for child in sub.iterdir():
+                        if child.is_dir() and any(child.glob("*.exe")):
+                            extra_bins.append(str(child))
+                            break
+        except OSError:
+            pass
+    existing = env.get("PATH", "")
+    existing_lower = existing.lower()
+    add_list = []
+    seen = set()
+    for p in extra_bins:
+        pl = p.lower()
+        if pl not in seen and os.path.isdir(p) and pl not in existing_lower:
+            seen.add(pl)
+            add_list.append(p)
+    if add_list:
+        env["PATH"] = ";".join(add_list) + ";" + existing
+    env.setdefault("PYTHONUTF8", "1")
+    env.setdefault("PYTHONIOENCODING", "utf-8")
+    return env
+
+
+def launch_program(target: str, args=None, cwd: str = "", admin: bool = False):
+    target = str(target or "").strip()
+    if not target:
+        raise ValueError("path or target URL is required")
+
+    work_dir = cwd.strip() if cwd else ""
+    if not work_dir and os.path.isfile(target):
+        work_dir = os.path.dirname(os.path.abspath(target))
+    if not work_dir or not os.path.isdir(work_dir):
+        work_dir = str(get_sandbox_user_home())
+
+    is_uri = "://" in target or target.lower().startswith(("ms-", "shell:"))
+    arg_str = ""
+    if isinstance(args, list):
+        arg_str = subprocess.list2cmdline([str(x) for x in args])
+    elif isinstance(args, str):
+        arg_str = args.strip()
+
+    if os.name == "nt" and (is_uri or admin or target.lower().endswith((".bat", ".cmd", ".lnk", ".msc", ".cpl"))):
+        verb = "runas" if admin else "open"
+        rc = ctypes.windll.shell32.ShellExecuteW(
+            None,
+            verb,
+            target,
+            arg_str or None,
+            work_dir,
+            1,  # SW_SHOWNORMAL
+        )
+        if rc <= 32:
+            if target.lower().startswith("shell:"):
+                proc = subprocess.Popen(
+                    ["explorer.exe", target],
+                    cwd=work_dir,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                return {"launched": target, "method": "explorer", "cwd": work_dir, "pid": proc.pid}
+            raise RuntimeError(f"ShellExecuteW failed with code {rc} for {target}")
+        return {"launched": target, "method": "ShellExecuteW", "cwd": work_dir, "pid": None}
+
+    cmd_list = [target]
+    if isinstance(args, list):
+        cmd_list.extend(str(x) for x in args)
+    elif isinstance(args, str) and args.strip():
+        import shlex
+        cmd_list.extend(shlex.split(args.strip(), posix=False))
+
+    creationflags = 0
+    if os.name == "nt":
+        creationflags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+
+    proc = subprocess.Popen(
+        cmd_list,
+        cwd=work_dir,
+        env=get_process_env(),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        creationflags=creationflags,
+    )
+    return {"launched": target, "method": "Popen", "cwd": work_dir, "pid": proc.pid}
+
+
+def list_running_processes(query: str = "", limit: int = 120):
+    ps_script = (
+        "$ErrorActionPreference='SilentlyContinue';"
+        "$procs = Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 250 "
+        "Id, ProcessName, @{N='MemMB';E={[math]::Round($_.WorkingSet64/1MB,1)}}, "
+        "@{N='CPU';E={if($_.CPU){[math]::Round($_.CPU,1)}else{0}}}, "
+        "@{N='Path';E={$_.Path}}, MainWindowTitle;"
+        "$procs | ConvertTo-Json -Compress"
+    )
+    args, tmp = build_shell_command(ps_script, "ps")
+    try:
+        out = subprocess.check_output(args, stderr=subprocess.DEVNULL, env=get_process_env(), timeout=12)
+        text = decode_console_line(out).strip()
+        if not text:
+            return []
+        items = json.loads(text)
+        if isinstance(items, dict):
+            items = [items]
+        q = query.strip().lower()
+        result = []
+        for it in items:
+            name = str(it.get("ProcessName") or "")
+            path = str(it.get("Path") or "")
+            title = str(it.get("MainWindowTitle") or "")
+            pid = it.get("Id")
+            if q and (q not in name.lower() and q not in path.lower() and q not in title.lower() and q != str(pid)):
+                continue
+            result.append({
+                "pid": pid,
+                "name": name,
+                "memMb": it.get("MemMB") or 0,
+                "cpu": it.get("CPU") or 0,
+                "path": path,
+                "title": title,
+            })
+            if len(result) >= limit:
+                break
+        return result
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
+def get_userspace_tailscale_socket() -> str:
+    return str(get_sandbox_user_home() / ".web-bridge" / "tailscale" / "tailscaled.sock")
+
+
+def find_tailscale_exe() -> str:
+    home = get_sandbox_user_home()
+    candidates = [
+        os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), r"Tailscale\tailscale.exe"),
+        os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), r"Tailscale\tailscale.exe"),
+        str(home / "scoop" / "apps" / "tailscale" / "current" / "tailscale.exe"),
+        str(home / "scoop" / "shims" / "tailscale.exe"),
+        str(home / "Tools" / "tailscale" / "tailscale.exe"),
+    ]
+    for c in candidates:
+        if c and os.path.isfile(c):
+            return c
+    return shutil.which("tailscale") or ""
+
+
+def find_tailscaled_exe() -> str:
+    home = get_sandbox_user_home()
+    candidates = [
+        str(home / "scoop" / "apps" / "tailscale" / "current" / "tailscaled.exe"),
+        str(home / "scoop" / "shims" / "tailscaled.exe"),
+        str(home / "Tools" / "tailscale" / "tailscaled.exe"),
+        os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), r"Tailscale\tailscaled.exe"),
+    ]
+    for c in candidates:
+        if c and os.path.isfile(c):
+            return c
+    return shutil.which("tailscaled") or ""
+
+
+def get_tailscale_status(listen_port: int = 18999) -> dict:
+    ts = find_tailscale_exe()
+    if not ts:
+        return {
+            "ok": True,
+            "installed": False,
+            "mode": "none",
+            "backendState": "NotInstalled",
+            "selfIp": "",
+            "onlinePeers": 0,
+            "self": None,
+            "peers": [],
+            "authUrl": "",
+            "version": "",
+        }
+    data = None
+    mode = "service"
+    last_err = ""
+    # Try system service socket first (Admin/Wintun mode), then fall back to non-admin userspace socket
+    us_sock = get_userspace_tailscale_socket()
+    attempts = [("service", [ts, "status", "--json"])]
+    if os.path.exists(us_sock):
+        attempts.append(("userspace", [ts, f"--socket={us_sock}", "status", "--json"]))
+    for m_name, cmd in attempts:
+        try:
+            out = subprocess.check_output(
+                cmd,
+                stderr=subprocess.DEVNULL,
+                env=get_process_env(),
+                timeout=4,
+            )
+            data = json.loads(decode_console_line(out))
+            mode = m_name
+            break
+        except Exception as exc:
+            last_err = str(exc)
+    if data is None:
+        return {
+            "ok": True,
+            "installed": True,
+            "mode": "stopped",
+            "backendState": "Stopped",
+            "error": last_err,
+            "selfIp": "",
+            "onlinePeers": 0,
+            "self": None,
+            "peers": [],
+            "authUrl": "",
+            "version": "",
+        }
+
+    self_obj = data.get("Self") or {}
+    self_ips = self_obj.get("TailscaleIPs") or []
+    self_ipv4 = next((ip for ip in self_ips if "." in str(ip)), self_ips[0] if self_ips else "")
+    peers_raw = data.get("Peer") or {}
+    peers = []
+    for peer in peers_raw.values():
+        p_ips = peer.get("TailscaleIPs") or []
+        p_ipv4 = next((ip for ip in p_ips if "." in str(ip)), p_ips[0] if p_ips else "")
+        peers.append({
+            "hostName": peer.get("HostName") or "",
+            "dnsName": str(peer.get("DNSName") or "").rstrip("."),
+            "ip": p_ipv4,
+            "ips": p_ips,
+            "os": peer.get("OS") or "",
+            "online": bool(peer.get("Online", False)),
+            "lastSeen": peer.get("LastSeen") or "",
+        })
+    peers.sort(key=lambda x: (not x["online"], x["hostName"].lower()))
+
+    return {
+        "ok": True,
+        "installed": True,
+        "mode": mode,
+        "socks5": "127.0.0.1:1055" if mode == "userspace" else "",
+        "backendState": data.get("BackendState") or "",
+        "version": data.get("Version") or "",
+        "authUrl": data.get("AuthURL") or "",
+        "selfIp": self_ipv4,
+        "onlinePeers": sum(1 for p in peers if p.get("online")),
+        "self": {
+            "hostName": self_obj.get("HostName") or "",
+            "dnsName": str(self_obj.get("DNSName") or "").rstrip("."),
+            "ip": self_ipv4,
+            "ips": self_ips,
+            "agentUrl": f"http://{self_ipv4}:{listen_port}/" if self_ipv4 else "",
+        },
+        "peers": peers,
+    }
+
+
+def open_firewall_port(port: int) -> dict:
+    port = max(1, min(65535, int(port)))
+    rule_name = f"WebBridge-Agent-{port}"
+    ps_cmd = (
+        f"if (-not (Get-NetFirewallRule -Name '{rule_name}' -ErrorAction SilentlyContinue)) {{ "
+        f"New-NetFirewallRule -Name '{rule_name}' -DisplayName 'Web Bridge Agent ({port})' "
+        f"-Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort {port} | Out-Null; "
+        f"'added' }} else {{ 'exists' }}"
+    )
+    args, tmp = build_shell_command(ps_cmd, "ps")
+    try:
+        proc = subprocess.run(
+            args,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            env=get_process_env(),
+            timeout=12,
+        )
+        out = decode_console_line(proc.stdout).strip()
+        return {"ok": proc.returncode == 0, "rule": rule_name, "port": port, "output": out}
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
+def expand_github_mirrors(url: str, preferred_mirror: str = "https://ghfast.top/"):
+    url = str(url or "").strip()
+    if not (url.startswith("https://github.com/") or url.startswith("https://raw.githubusercontent.com/")):
+        return [url]
+    mirrors = []
+    if preferred_mirror:
+        mirrors.append(preferred_mirror)
+    for m in ("https://ghfast.top/", "https://gh-proxy.com/", "https://ghproxy.net/"):
+        if m not in mirrors:
+            mirrors.append(m)
+    out = []
+    for m in mirrors:
+        cand = m.rstrip("/") + "/" + url
+        if cand not in out:
+            out.append(cand)
+    if url not in out:
+        out.append(url)
+    return out
+
+
+def validate_downloaded_file(file_path: Path, expected_type: str = "ANY", min_bytes: int = 512) -> bool:
+    if not file_path.is_file():
+        return False
+    if file_path.stat().st_size < min_bytes:
+        return False
+    try:
+        with open(str(file_path), "rb") as fh:
+            head = fh.read(512)
+    except OSError:
+        return False
+    if len(head) < 4:
+        return False
+    et = (expected_type or "ANY").upper()
+    if et == "EXE":
+        return head[:2] == b"MZ"
+    if et == "MSI":
+        return head[:4] == b"\xd0\xcf\x11\xe0"
+    if et == "ZIP":
+        return head[:2] == b"PK"
+    if et == "TEXT":
+        low = head.decode("utf-8", errors="ignore").lower()
+        return ("<html" not in low) and ("<!doctype html" not in low)
+    return True
+
+
+def download_file_robust(urls, dest_path: Path, expected_type: str = "ANY", min_bytes: int = 1024, log_cb=None):
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    if validate_downloaded_file(dest_path, expected_type, min_bytes):
+        mb = round(dest_path.stat().st_size / (1024 * 1024), 2)
+        if log_cb:
+            log_cb(f"[reuse] {dest_path.name} ({mb} MB)")
+        return dest_path
+
+    tmp = Path(str(dest_path) + ".part")
+    ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    curl = shutil.which("curl.exe") or shutil.which("curl")
+    errors = []
+
+    for u in urls:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
+        if log_cb:
+            log_cb(f"downloading: {u}")
+        if curl:
+            try:
+                subprocess.run(
+                    [curl, "-fsSL", "--ssl-no-revoke", "--connect-timeout", "12", "--max-time", "300", "--retry", "1", "-A", ua, u, "-o", str(tmp)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=320,
+                )
+            except Exception as exc:
+                errors.append(f"{u} (curl: {exc})")
+        if not validate_downloaded_file(tmp, expected_type, min_bytes):
+            try:
+                req = urllib.request.Request(u, headers={"User-Agent": ua})
+                with urllib.request.urlopen(req, timeout=45) as resp, open(str(tmp), "wb") as out_f:
+                    shutil.copyfileobj(resp, out_f)
+            except Exception as exc:
+                errors.append(f"{u} (urllib: {exc})")
+        if validate_downloaded_file(tmp, expected_type, min_bytes):
+            os.replace(str(tmp), str(dest_path))
+            mb = round(dest_path.stat().st_size / (1024 * 1024), 2)
+            if log_cb:
+                log_cb(f"[ok] {dest_path.name} ({mb} MB)")
+            return dest_path
+
+    try:
+        if tmp.exists():
+            tmp.unlink()
+    except OSError:
+        pass
+    raise RuntimeError("all mirrors failed: " + "; ".join(errors[:3]))
+
+
+def resolve_known_app_path(app_id: str) -> str:
+    aid = str(app_id or "").lower()
+    if aid == "neovim":
+        aid = "nvim"
+    elif aid == "windows-terminal":
+        aid = "wt"
+    data = scan_known_apps()
+    for item in data.get("known") or []:
+        if item.get("id") == aid and item.get("installed") and item.get("path"):
+            return item["path"]
+    return ""
+
+
+def resolve_latest_remote_base(preferred_base: str = "") -> str:
+    """Resolve a fresh, non-stale remote base URL (never uses frozen testingcf @latest!)."""
+    cb = (preferred_base or "").strip()
+    if cb and not any(h in cb for h in ("127.0.0.1", "localhost", "10.", "192.168.", "100.", "@latest")):
+        return cb.rstrip("/") + "/"
+
+    ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0"
+    # 1. Exact latest commit SHA on main -> immutable jsDelivr CDN (0s cache lag + CDN speed)
+    try:
+        req = urllib.request.Request(
+            "https://api.github.com/repos/silencestarrystarry/web_bridge/commits/main",
+            headers={"Accept": "application/vnd.github.sha", "User-Agent": ua},
+        )
+        with urllib.request.urlopen(req, timeout=3) as r:
+            sha = r.read().decode("ascii", errors="ignore").strip()
+            if re.fullmatch(r"[0-9a-f]{40}", sha, re.IGNORECASE):
+                return f"https://testingcf.jsdelivr.net/gh/silencestarrystarry/web_bridge@{sha[:12]}/"
+    except Exception:
+        pass
+
+    # 2. Zero-lag China raw mirror (always live main HEAD)
+    return "https://ghfast.top/https://raw.githubusercontent.com/silencestarrystarry/web_bridge/main/"
+
+
+def trigger_self_upgrade(listen_port: int, base_url: str = "", token: str = "") -> dict:
+    """Self-update wb_server.py + static UI directly over :18999 without needing 59997."""
+    clean_base = resolve_latest_remote_base(base_url)
+
+    starter_urls = [
+        clean_base + "server/start-server.ps1",
+        "https://ghfast.top/https://raw.githubusercontent.com/silencestarrystarry/web_bridge/main/server/start-server.ps1",
+        "https://gh-proxy.com/https://raw.githubusercontent.com/silencestarrystarry/web_bridge/main/server/start-server.ps1",
+        "https://testingcf.jsdelivr.net/gh/silencestarrystarry/web_bridge@main/server/start-server.ps1",
+        "https://fastly.jsdelivr.net/gh/silencestarrystarry/web_bridge@main/server/start-server.ps1",
+    ]
+    tmp_dir = Path(tempfile.gettempdir())
+    tmp_starter = tmp_dir / "wb-self-upgrade.ps1"
+    tmp_runner = tmp_dir / "wb-upgrade-runner.ps1"
+    upgrade_log = tmp_dir / "wb-self-upgrade.log"
+    try:
+        if tmp_starter.exists():
+            tmp_starter.unlink()
+    except OSError:
+        pass
+    download_file_robust(starter_urls, tmp_starter, expected_type="TEXT", min_bytes=500)
+
+    is_git_repo = (STATIC_ROOT / ".git").exists()
+    app_root = str(STATIC_ROOT)
+    eff_token = token if token != "" else AUTH_TOKEN
+
+    def _ps_quote(v: str) -> str:
+        return "'" + str(v).replace("'", "''") + "'"
+
+    invoke_args = (
+        f"-NoProfile -ExecutionPolicy Bypass -File {_ps_quote(str(tmp_starter))} "
+        f"-Port {int(listen_port)} -BaseUrl {_ps_quote(clean_base)} -AppRoot {_ps_quote(app_root)}"
+    )
+    if eff_token:
+        invoke_args += f" -Token {_ps_quote(eff_token)}"
+    if is_git_repo:
+        invoke_args += " -SkipSync"
+
+    runner_script = (
+        "$ErrorActionPreference = 'Continue'\n"
+        f"$log = {_ps_quote(str(upgrade_log))}\n"
+        "\"[upgrade] started $(Get-Date -Format 's')\" | Set-Content -LiteralPath $log -Encoding UTF8\n"
+        "Start-Sleep -Milliseconds 700\n"
+        f"& powershell.exe {invoke_args} *>> $log\n"
+        "\"[upgrade] finished $(Get-Date -Format 's') exit=$LASTEXITCODE\" | Add-Content -LiteralPath $log -Encoding UTF8\n"
+    )
+    tmp_runner.write_text(runner_script, encoding="utf-8-sig")
+
+    # Note: NEVER combine DETACHED_PROCESS (0x08) with CREATE_NO_WINDOW (0x08000000) for powershell.exe;
+    # on Windows PowerShell 5.1 that combination causes ConsoleHost to exit immediately with code 0.
+    cmd = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(tmp_runner)]
+    spawned_pid = None
+    if os.name == "nt":
+        flag_candidates = [
+            getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+            | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+            | getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000),
+            getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+            | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200),
+        ]
+        last_exc = None
+        for flags in flag_candidates:
+            try:
+                p = subprocess.Popen(
+                    cmd,
+                    cwd=str(tmp_dir),
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=flags,
+                    close_fds=True,
+                )
+                spawned_pid = p.pid
+                last_exc = None
+                break
+            except OSError as exc:
+                last_exc = exc
+        if last_exc is not None:
+            raise last_exc
+    else:
+        p = subprocess.Popen(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+        )
+        spawned_pid = p.pid
+
+    return {
+        "ok": True,
+        "oldPid": os.getpid(),
+        "oldVersion": SERVER_VERSION,
+        "upgraderPid": spawned_pid,
+        "port": int(listen_port),
+        "appRoot": app_root,
+        "isGitRepo": is_git_repo,
+        "logFile": str(upgrade_log),
+        "message": "Upgrade scheduled; server will sync latest files and restart shortly.",
+    }
+
+
+def read_host_clipboard() -> str:
+    args, tmp = build_shell_command("$c = Get-Clipboard -Raw; if ($c) { [Console]::Out.Write($c) }", "ps")
+    try:
+        out = subprocess.check_output(args, stderr=subprocess.DEVNULL, env=get_process_env(), timeout=8)
+        return decode_console_line(out)
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
+def write_host_clipboard(text: str):
+    b64 = base64.b64encode(text.encode("utf-8")).decode("ascii")
+    cmd = f"$t = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{b64}')); Set-Clipboard -Value $t"
+    args, tmp = build_shell_command(cmd, "ps")
+    try:
+        subprocess.check_call(args, stderr=subprocess.DEVNULL, env=get_process_env(), timeout=8)
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
+def _github_api_request(method: str, url: str, token: str, payload=None):
+    """Call GitHub REST API with urllib + curl.exe fallback (handles old Win10 TLS chains cleanly)."""
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "Authorization": f"Bearer {token}",
+        "User-Agent": "web-bridge-vault-sync/4.4",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    raw_body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
+    if raw_body is not None:
+        headers["Content-Type"] = "application/json; charset=utf-8"
+
+    try:
+        req = urllib.request.Request(url, data=raw_body, headers=headers, method=method)
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            status = getattr(resp, "status", 200)
+            data = resp.read().decode("utf-8", errors="replace")
+            return status, (json.loads(data) if data.strip() else {})
+    except urllib.error.HTTPError as he:
+        err_body = ""
+        try:
+            err_body = he.read().decode("utf-8", errors="replace")
+            parsed = json.loads(err_body)
+        except Exception:
+            parsed = {"message": err_body or str(he)}
+        return he.code, parsed
+    except Exception:
+        # Fallback to curl.exe (handles old Python 3.7 OpenSSL/CA store issues)
+        curl = shutil.which("curl.exe") or shutil.which("curl")
+        if not curl:
+            raise
+        tmp_in = None
+        try:
+            cmd = [
+                curl, "-sS", "-X", method,
+                "--connect-timeout", "10", "--max-time", "25",
+                "-H", "Accept: application/vnd.github+json",
+                "-H", f"Authorization: Bearer {token}",
+                "-H", "User-Agent: web-bridge-vault-sync/4.4",
+                "-H", "X-GitHub-Api-Version: 2022-11-28",
+                "-w", "\n__WB_HTTP_CODE__%{http_code}",
+            ]
+            if raw_body is not None:
+                fd, tmp_in = tempfile.mkstemp(prefix="wb_gh_", suffix=".json")
+                os.close(fd)
+                Path(tmp_in).write_bytes(raw_body)
+                cmd.extend(["-H", "Content-Type: application/json; charset=utf-8", "--data-binary", f"@{tmp_in}"])
+            cmd.append(url)
+            out = subprocess.check_output(cmd, stderr=subprocess.STDOUT, timeout=30)
+            text = decode_console_line(out)
+            marker = "\n__WB_HTTP_CODE__"
+            idx = text.rfind(marker)
+            if idx < 0:
+                raise RuntimeError(f"curl github api failed: {redact_secrets(text[:300])}")
+            body_part = text[:idx].strip()
+            code = int(text[idx + len(marker):].strip() or "0")
+            try:
+                parsed = json.loads(body_part) if body_part else {}
+            except Exception:
+                parsed = {"message": body_part}
+            return code, parsed
+        finally:
+            if tmp_in:
+                try:
+                    os.remove(tmp_in)
+                except OSError:
+                    pass
+
+
+def sync_vault_to_github(vault_obj, github_token: str = "", repo: str = "", branch: str = "main", commit_message: str = ""):
+    """Validate ciphertext-only vault.enc.json, save locally, and push to GitHub via API or local git."""
+    if not isinstance(vault_obj, dict) or vault_obj.get("format") != "web-bridge-vault-v1":
+        raise ValueError("拒绝同步：仅允许同步加密格式的 web-bridge-vault-v1 密文保险箱")
+    for req_key in ("salt", "iv", "ciphertext"):
+        if not str(vault_obj.get(req_key) or "").strip():
+            raise ValueError(f"密文保险箱缺少必要字段: {req_key}")
+
+    formatted = json.dumps(vault_obj, ensure_ascii=False, indent=2) + "\n"
+    if re.search(r"tskey-(?:auth|api|client)-|\bghp_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{20,}", formatted):
+        raise ValueError("安全拦截：检测到疑似明文凭据，拒绝写入或推送到 GitHub")
+
+    # 1. Always update local STATIC_ROOT/config/vault.enc.json atomically
+    rel_path = "config/vault.enc.json"
+    local_target = STATIC_ROOT / "config" / "vault.enc.json"
+    local_target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_target = local_target.with_name(local_target.name + ".wbtmp")
+    tmp_target.write_bytes(formatted.encode("utf-8"))
+    os.replace(str(tmp_target), str(local_target))
+
+    eff_repo = str(repo or "silencestarrystarry/web_bridge").strip().strip("/")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", eff_repo):
+        raise ValueError(f"无效 GitHub 仓库格式: {eff_repo}（应为 owner/repo）")
+    eff_branch = str(branch or "main").strip() or "main"
+    eff_msg = str(commit_message or "").strip() or f"vault: sync encrypted {rel_path}"
+    eff_token = str(github_token or os.environ.get("GITHUB_TOKEN") or "").strip()
+
+    # 2A. Preferred universal path: GitHub REST Contents API (works from any cloud sandbox without git!)
+    if eff_token:
+        api_base = f"https://api.github.com/repos/{eff_repo}/contents/{rel_path}"
+        get_code, get_data = _github_api_request("GET", f"{api_base}?ref={urllib.parse.quote(eff_branch)}", eff_token)
+        existing_sha = ""
+        if get_code == 200 and isinstance(get_data, dict):
+            existing_sha = str(get_data.get("sha") or "")
+        elif get_code != 404:
+            msg = (get_data.get("message") if isinstance(get_data, dict) else str(get_data)) or f"HTTP {get_code}"
+            return {
+                "ok": False,
+                "localSaved": True,
+                "method": "github-api",
+                "error": f"读取 GitHub 文件 SHA 失败 ({get_code}): {redact_secrets(msg)}",
+            }
+
+        put_body = {
+            "message": eff_msg,
+            "content": base64.b64encode(formatted.encode("utf-8")).decode("ascii"),
+            "branch": eff_branch,
+        }
+        if existing_sha:
+            put_body["sha"] = existing_sha
+        put_code, put_data = _github_api_request("PUT", api_base, eff_token, put_body)
+        if put_code in (200, 201) and isinstance(put_data, dict):
+            commit_info = put_data.get("commit") or {}
+            return {
+                "ok": True,
+                "localSaved": True,
+                "method": "github-api",
+                "repo": eff_repo,
+                "branch": eff_branch,
+                "path": rel_path,
+                "commitSha": str(commit_info.get("sha") or ""),
+                "htmlUrl": str(commit_info.get("html_url") or f"https://github.com/{eff_repo}/blob/{eff_branch}/{rel_path}"),
+                "message": "已加密并推送 config/vault.enc.json 到 GitHub",
+            }
+        msg = (put_data.get("message") if isinstance(put_data, dict) else str(put_data)) or f"HTTP {put_code}"
+        return {
+            "ok": False,
+            "localSaved": True,
+            "method": "github-api",
+            "error": f"GitHub API 推送失败 ({put_code}): {redact_secrets(msg)}",
+        }
+
+    # 2B. Local Git repo fallback (zero-PAT push when running directly in your local git clone!)
+    if (STATIC_ROOT / ".git").exists() and shutil.which("git"):
+        git_env = get_process_env()
+        git_env["GIT_CONFIG_NOSYSTEM"] = "1"
+        git_env["GCM_INTERACTIVE"] = "never"
+        git_env["GIT_TERMINAL_PROMPT"] = "0"
+
+        def _git(*gargs, timeout=25):
+            return subprocess.run(
+                ["git", *gargs],
+                cwd=str(STATIC_ROOT),
+                env=git_env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                timeout=timeout,
+            )
+
+        _git("add", "--", rel_path)
+        diff_res = _git("diff", "--cached", "--quiet", "--", rel_path)
+        if diff_res.returncode != 0:
+            c_res = _git("commit", "-m", eff_msg, "--", rel_path)
+            if c_res.returncode != 0:
+                return {
+                    "ok": False,
+                    "localSaved": True,
+                    "method": "git-push",
+                    "error": f"git commit 失败: {redact_secrets(decode_console_line(c_res.stdout).strip())}",
+                }
+        p_res = _git("push", "origin", eff_branch, timeout=45)
+        if p_res.returncode != 0:
+            return {
+                "ok": False,
+                "localSaved": True,
+                "method": "git-push",
+                "error": f"git push 失败: {redact_secrets(decode_console_line(p_res.stdout).strip())}",
+            }
+        sha_res = _git("rev-parse", "HEAD")
+        commit_sha = decode_console_line(sha_res.stdout).strip() if sha_res.returncode == 0 else ""
+        return {
+            "ok": True,
+            "localSaved": True,
+            "method": "git-push",
+            "repo": eff_repo,
+            "branch": eff_branch,
+            "path": rel_path,
+            "commitSha": commit_sha,
+            "htmlUrl": f"https://github.com/{eff_repo}/blob/{eff_branch}/{rel_path}",
+            "message": "已通过本地 Git 自动提交并推送 config/vault.enc.json 到 GitHub",
+        }
+
+    # 2C. Saved locally only; prompt user for PAT in remote sandbox
+    return {
+        "ok": False,
+        "localSaved": True,
+        "needsToken": True,
+        "method": "local-only",
+        "error": "已写入本机 config/vault.enc.json；当前环境非本地 Git 仓库，请填入 GitHub Token (PAT) 即可直接推送到 GitHub（Token 可一并加密存入保险箱，以后免填）",
+    }
+
+
+class BridgeHandler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, format, *args):
+        # Compact console logging (safe when detached with no console handle)
+        try:
+            if sys.stderr:
+                sys.stderr.write(f"[wb-server] {self.address_string()} - {format % args}\n")
+                sys.stderr.flush()
+        except Exception:
+            pass
+
+    def _send_cors_headers(self):
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-WB-Token")
+        self.send_header("Access-Control-Allow-Private-Network", "true")
+        self.send_header("Cache-Control", "no-store")
+
+    def _check_auth(self) -> bool:
+        if not AUTH_TOKEN:
+            return True
+        provided = self.headers.get("X-WB-Token") or ""
+        if not provided:
+            auth = self.headers.get("Authorization") or ""
+            if auth.lower().startswith("bearer "):
+                provided = auth[7:].strip()
+        if not provided:
+            qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            provided = (qs.get("token") or [""])[0]
+        if provided != AUTH_TOKEN:
+            self._send_json(401, {"ok": False, "error": "Unauthorized: invalid or missing X-WB-Token"})
+            return False
+        return True
+
+    def _send_json(self, status: int, payload: dict):
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self._send_cors_headers()
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _read_json_body(self) -> dict:
+        length = int(self.headers.get("Content-Length") or "0")
+        raw = self.rfile.read(length) if length > 0 else b"{}"
+        if not raw.strip():
+            return {}
+        return json.loads(raw.decode("utf-8"))
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self._send_cors_headers()
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_GET(self):
+        parsed = urllib.parse.urlsplit(self.path)
+        path = parsed.path
+        qs = urllib.parse.parse_qs(parsed.query)
+
+        if path.startswith("/api/"):
+            if not self._check_auth():
+                return
+            try:
+                self._handle_api_get(path, qs)
+            except Exception as exc:
+                self._send_json(500, {"ok": False, "error": str(exc)})
+            return
+
+        # Serve static frontend files from STATIC_ROOT (enables same-origin http://10.0.2.2:18999/ on MuMu!)
+        self._serve_static(path)
+
+    def do_POST(self):
+        parsed = urllib.parse.urlsplit(self.path)
+        path = parsed.path
+        qs = urllib.parse.parse_qs(parsed.query)
+
+        if path.startswith("/api/"):
+            if not self._check_auth():
+                return
+            try:
+                self._handle_api_post(path, qs)
+            except Exception as exc:
+                self._send_json(500, {"ok": False, "error": str(exc)})
+            return
+
+        # Backward-compatible drop-in support for /v1/taskmanager/exec if anything calls it directly
+        if path == "/v1/taskmanager/exec":
+            length = int(self.headers.get("Content-Length") or "0")
+            cmd_text = self.rfile.read(length).decode("utf-8", errors="replace")
+            shell = (qs.get("shell") or ["ps"])[0]
+            res = self._run_command_sync(cmd_text, shell=shell, cwd="", timeout_sec=180)
+            self._send_json(200, {"body": res["output"], "ret": {"exit_code": res["exitCode"]}})
+            return
+
+        self._send_json(404, {"ok": False, "error": f"Unknown POST route: {path}"})
+
+    # ── Static Frontend Hosting ──────────────────────────────────────────
+
+    def _serve_static(self, req_path: str):
+        rel = req_path.lstrip("/") or "index.html"
+        target = (STATIC_ROOT / rel).resolve()
+        try:
+            target.relative_to(STATIC_ROOT.resolve())
+        except ValueError:
+            self._send_json(403, {"ok": False, "error": "Forbidden path"})
+            return
+
+        if target.is_dir():
+            target = target / "index.html"
+
+        if not target.is_file():
+            self._send_json(404, {"ok": False, "error": f"Static file not found: {rel}"})
+            return
+
+        ctype, _ = mimetypes.guess_type(str(target))
+        if target.suffix.lower() in (".js", ".mjs"):
+            ctype = "application/javascript; charset=utf-8"
+        elif target.suffix.lower() == ".css":
+            ctype = "text/css; charset=utf-8"
+        elif target.suffix.lower() == ".json":
+            ctype = "application/json; charset=utf-8"
+        elif target.suffix.lower() == ".html":
+            ctype = "text/html; charset=utf-8"
+        elif not ctype:
+            ctype = "application/octet-stream"
+
+        data = target.read_bytes()
+        self.send_response(200)
+        self._send_cors_headers()
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    # ── REST GET Endpoints ───────────────────────────────────────────────
+
+    def _handle_api_get(self, path: str, qs: dict):
+        if path == "/api/health":
+            home = get_sandbox_user_home()
+            ign_snap = IGNITION_MANAGER.get_snapshot() if IGNITION_MANAGER else None
+            caps = ["fs", "terminal", "processes", "apps", "apps-system", "deploy", "clipboard", "tailscale", "upgrade", "vault-sync"]
+            if STATE_STORE:
+                caps.append("state")
+            if JOB_MANAGER:
+                caps.append("jobs")
+            if SERVICE_MANAGER:
+                caps.append("services")
+            if PLUGIN_MANAGER:
+                caps.append("plugins")
+            if IGNITION_MANAGER:
+                caps.append("ignition")
+            self._send_json(200, {
+                "ok": True,
+                "version": SERVER_VERSION,
+                "webos": bool(WEBOS_RUNTIME_MOD),
+                "keeperPort": KEEPER_PORT,
+                "capabilities": caps,
+                "ignition": {
+                    "status": ign_snap["status"],
+                    "running": ign_snap["running"],
+                    "progressPct": ign_snap["progressPct"],
+                } if ign_snap else None,
+                "hostname": platform.node(),
+                "username": os.environ.get("USERNAME") or os.environ.get("USER") or "",
+                "home": str(home),
+                "downloads": str(get_downloads_dir()),
+                "cwd": os.getcwd(),
+                "isAdmin": is_admin(),
+                "pythonVersion": platform.python_version(),
+                "pid": os.getpid(),
+                "uptimeSec": int(time.time() - STARTED_AT),
+                "hasStaticUi": (STATIC_ROOT / "index.html").is_file(),
+                "drives": list_windows_drives(),
+                "bookmarks": get_quick_bookmarks(),
+            })
+            return
+
+        if path == "/api/fs/drives":
+            self._send_json(200, {
+                "ok": True,
+                "drives": list_windows_drives(),
+                "bookmarks": get_quick_bookmarks(),
+            })
+            return
+
+        if path == "/api/fs/list":
+            raw_path = (qs.get("path") or [str(get_downloads_dir())])[0]
+            target = Path(raw_path).expanduser()
+            if not target.exists():
+                self._send_json(404, {"ok": False, "error": f"Path does not exist: {raw_path}"})
+                return
+            if not target.is_dir():
+                target = target.parent
+
+            entries = []
+            try:
+                with os.scandir(str(target)) as it:
+                    for entry in it:
+                        try:
+                            st = entry.stat(follow_symlinks=False)
+                            is_dir = entry.is_dir(follow_symlinks=False)
+                            entries.append({
+                                "name": entry.name,
+                                "path": entry.path,
+                                "isDir": is_dir,
+                                "size": 0 if is_dir else st.st_size,
+                                "mtime": int(st.st_mtime),
+                                "ext": "" if is_dir else Path(entry.name).suffix.lower(),
+                            })
+                        except OSError:
+                            entries.append({
+                                "name": entry.name,
+                                "path": entry.path,
+                                "isDir": False,
+                                "size": 0,
+                                "mtime": 0,
+                                "ext": "",
+                                "restricted": True,
+                            })
+            except PermissionError as exc:
+                self._send_json(403, {"ok": False, "error": f"Permission denied: {exc}"})
+                return
+
+            entries.sort(key=lambda e: (not e["isDir"], e["name"].lower()))
+            parent = str(target.parent) if str(target.parent) != str(target) else ""
+            self._send_json(200, {
+                "ok": True,
+                "path": str(target),
+                "parent": parent,
+                "entries": entries,
+            })
+            return
+
+        if path == "/api/fs/read":
+            raw_path = (qs.get("path") or [""])[0]
+            max_bytes = min(int((qs.get("maxBytes") or ["2097152"])[0]), 5 * 1024 * 1024)
+            target = Path(raw_path)
+            if not target.is_file():
+                self._send_json(404, {"ok": False, "error": f"File not found: {raw_path}"})
+                return
+            size = target.stat().st_size
+            if size > max_bytes:
+                self._send_json(413, {
+                    "ok": False,
+                    "error": f"File too large for inline editor ({round(size / 1048576, 2)} MB > {round(max_bytes / 1048576, 1)} MB). Use Download instead.",
+                    "size": size,
+                })
+                return
+            raw = target.read_bytes()
+            # Reject obvious binary files containing NUL bytes (except UTF-16)
+            if b"\x00" in raw[:4096] and not (raw.startswith(b"\xff\xfe") or raw.startswith(b"\xfe\xff")):
+                self._send_json(415, {
+                    "ok": False,
+                    "isBinary": True,
+                    "size": size,
+                    "error": "Binary file cannot be edited as plain text. Use Download or Launch instead.",
+                })
+                return
+            content, encoding = decode_bytes_smart(raw)
+            self._send_json(200, {
+                "ok": True,
+                "path": str(target),
+                "name": target.name,
+                "size": size,
+                "encoding": encoding,
+                "content": content,
+            })
+            return
+
+        if path == "/api/fs/download":
+            raw_path = (qs.get("path") or [""])[0]
+            target = Path(raw_path)
+            if not target.is_file():
+                self._send_json(404, {"ok": False, "error": f"File not found: {raw_path}"})
+                return
+            data = target.read_bytes()
+            encoded_name = urllib.parse.quote(target.name)
+            self.send_response(200)
+            self._send_cors_headers()
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{encoded_name}")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
+        if path == "/api/apps":
+            quick = (qs.get("quick") or [""])[0] in ("1", "true")
+            refresh = (qs.get("refresh") or [""])[0] in ("1", "true")
+            if quick:
+                self._send_json(200, {"ok": True, **scan_known_apps()})
+            else:
+                self._send_json(200, {"ok": True, **scan_system_apps(force_refresh=refresh)})
+            return
+
+        if path == "/api/processes":
+            q = (qs.get("q") or [""])[0]
+            self._send_json(200, {"ok": True, "processes": list_running_processes(q)})
+            return
+
+        if path == "/api/tailscale/status":
+            listen_port = self.server.server_port
+            self._send_json(200, get_tailscale_status(listen_port))
+            return
+
+        if path == "/api/clipboard":
+            self._send_json(200, {"ok": True, "text": read_host_clipboard()})
+            return
+
+        # ── Stage 2/3 WebOS Runtime GET Endpoints ──
+        if path == "/api/state" and STATE_STORE:
+            self._send_json(200, STATE_STORE.get())
+            return
+
+        if path == "/api/system/metrics" and WEBOS_RUNTIME_MOD:
+            self._send_json(
+                200,
+                WEBOS_RUNTIME_MOD.get_system_metrics(
+                    list_windows_drives,
+                    JOB_MANAGER,
+                    SERVICE_MANAGER,
+                    PLUGIN_MANAGER,
+                    self.server.server_port,
+                    SERVER_VERSION,
+                ),
+            )
+            return
+
+        if path == "/api/jobs" and JOB_MANAGER:
+            self._send_json(200, {"ok": True, "jobs": JOB_MANAGER.list_jobs()})
+            return
+
+        if path == "/api/jobs/stream" and JOB_MANAGER:
+            job_id = (qs.get("id") or [""])[0]
+            job = JOB_MANAGER.get_job(job_id)
+            if not job:
+                self._send_json(404, {"ok": False, "error": f"Job not found: {job_id}"})
+                return
+            self.send_response(200)
+            self._send_cors_headers()
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+
+            def emit_job(evt: str, obj: dict):
+                raw = f"event: {evt}\ndata: {json.dumps(obj, ensure_ascii=False)}\n\n".encode("utf-8")
+                self.wfile.write(f"{len(raw):x}\r\n".encode("ascii") + raw + b"\r\n")
+                self.wfile.flush()
+
+            sub_q = queue.Queue()
+            with job.lock:
+                snapshot = "".join(job.chunks)
+                already_done = job.status != "running"
+                done_code = job.exit_code
+                if not already_done:
+                    job.subscribers.add(sub_q)
+            try:
+                emit_job("start", {"jobId": job.id, "title": job.title, "status": job.status})
+                if snapshot:
+                    emit_job("chunk", {"text": snapshot})
+                if already_done:
+                    emit_job("done", {"jobId": job.id, "exitCode": done_code, "ok": done_code == 0})
+                else:
+                    while True:
+                        try:
+                            kind, payload = sub_q.get(timeout=15)
+                        except queue.Empty:
+                            if job.status != "running":
+                                emit_job("done", {"jobId": job.id, "exitCode": job.exit_code, "ok": job.exit_code == 0})
+                                break
+                            continue
+                        if kind == "chunk":
+                            emit_job("chunk", {"text": payload})
+                        elif kind == "done":
+                            emit_job("done", {"jobId": job.id, "exitCode": payload, "ok": payload == 0})
+                            break
+                self.wfile.write(b"0\r\n\r\n")
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
+            finally:
+                with job.lock:
+                    job.subscribers.discard(sub_q)
+            return
+
+        if path == "/api/ignition/status" and IGNITION_MANAGER:
+            self._send_json(200, IGNITION_MANAGER.get_snapshot())
+            return
+
+        if path == "/api/ignition/stream" and IGNITION_MANAGER:
+            self.send_response(200)
+            self._send_cors_headers()
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+
+            def emit_ign(evt: str, obj: dict):
+                raw = f"event: {evt}\ndata: {json.dumps(obj, ensure_ascii=False)}\n\n".encode("utf-8")
+                self.wfile.write(f"{len(raw):x}\r\n".encode("ascii") + raw + b"\r\n")
+                self.wfile.flush()
+
+            sub_q = IGNITION_MANAGER.subscribe()
+            try:
+                snap = IGNITION_MANAGER.get_snapshot()
+                emit_ign("snapshot", snap)
+                if not snap.get("running"):
+                    emit_ign("done", snap)
+                else:
+                    while True:
+                        try:
+                            evt, payload = sub_q.get(timeout=12)
+                        except queue.Empty:
+                            cur = IGNITION_MANAGER.get_snapshot()
+                            if not cur.get("running"):
+                                emit_ign("done", cur)
+                                break
+                            ping = b": keepalive\n\n"
+                            self.wfile.write(f"{len(ping):x}\r\n".encode("ascii") + ping + b"\r\n")
+                            self.wfile.flush()
+                            continue
+                        emit_ign(evt, payload)
+                        if evt == "done":
+                            break
+                self.wfile.write(b"0\r\n\r\n")
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
+            finally:
+                IGNITION_MANAGER.unsubscribe(sub_q)
+            return
+
+        if path == "/api/services" and SERVICE_MANAGER:
+            self._send_json(200, {"ok": True, "services": SERVICE_MANAGER.list_services()})
+            return
+
+        if path == "/api/plugins" and PLUGIN_MANAGER:
+            self._send_json(200, {"ok": True, "plugins": PLUGIN_MANAGER.list_plugins(), "userPluginsDir": str(PLUGIN_MANAGER.user_dir)})
+            return
+
+        if path.startswith("/api/ext/") and PLUGIN_MANAGER:
+            ctx = build_plugin_ctx(self.server.server_port)
+            res = PLUGIN_MANAGER.dispatch_get(path, qs, ctx)
+            if res is not None:
+                self._send_json(200 if res.get("ok", True) else 500, res)
+                return
+
+        self._send_json(404, {"ok": False, "error": f"Unknown GET endpoint: {path}"})
+
+    # ── REST POST Endpoints ──────────────────────────────────────────────
+
+    def _run_command_sync(self, command: str, shell: str = "ps", cwd: str = "", timeout_sec: int = 180):
+        work_dir = cwd if (cwd and os.path.isdir(cwd)) else str(get_sandbox_user_home())
+        args, tmp_file = build_shell_command(command, shell)
+        t0 = time.monotonic()
+        try:
+            proc = subprocess.Popen(
+                args,
+                cwd=work_dir,
+                env=get_process_env(),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+            )
+            try:
+                raw_out, _ = proc.communicate(timeout=max(5, int(timeout_sec)))
+                exit_code = proc.returncode
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                raw_out, _ = proc.communicate()
+                exit_code = -1
+                raw_out += b"\n[wb-server] Command timed out and was terminated.\n"
+            output = decode_console_line(raw_out)
+            return {
+                "ok": exit_code == 0,
+                "exitCode": exit_code,
+                "durationMs": int((time.monotonic() - t0) * 1000),
+                "cwd": work_dir,
+                "output": output,
+            }
+        finally:
+            try:
+                os.remove(tmp_file)
+            except OSError:
+                pass
+
+    def _handle_exec_stream(self, body: dict):
+        command = str(body.get("command") or "")
+        shell = str(body.get("shell") or "ps")
+        cwd = str(body.get("cwd") or "")
+        timeout_sec = int(body.get("timeoutSec") or 600)
+        task_id = str(body.get("taskId") or uuid.uuid4().hex[:10])
+
+        if not command.strip():
+            self._send_json(400, {"ok": False, "error": "Empty command"})
+            return
+
+        work_dir = cwd if (cwd and os.path.isdir(cwd)) else str(get_sandbox_user_home())
+        args, tmp_file = build_shell_command(command, shell)
+
+        self.send_response(200)
+        self._send_cors_headers()
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+
+        def emit(event_name: str, data_obj: dict):
+            payload_bytes = f"event: {event_name}\ndata: {json.dumps(data_obj, ensure_ascii=False)}\n\n".encode("utf-8")
+            frame = f"{len(payload_bytes):x}\r\n".encode("ascii") + payload_bytes + b"\r\n"
+            self.wfile.write(frame)
+            self.wfile.flush()
+
+        t0 = time.monotonic()
+        proc = subprocess.Popen(
+            args,
+            cwd=work_dir,
+            env=get_process_env(),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            bufsize=0,
+        )
+
+        with ACTIVE_TASKS_LOCK:
+            ACTIVE_TASKS[task_id] = {"proc": proc, "startedAt": t0, "cwd": work_dir}
+
+        q = queue.Queue()
+
+        def reader_thread():
+            try:
+                while True:
+                    chunk = proc.stdout.read(2048)
+                    if not chunk:
+                        break
+                    q.put(("chunk", decode_console_line(chunk)))
+            except Exception as exc:
+                q.put(("error", str(exc)))
+            finally:
+                q.put(("eof", None))
+
+        rt = threading.Thread(target=reader_thread, daemon=True)
+        rt.start()
+
+        try:
+            emit("start", {"taskId": task_id, "pid": proc.pid, "cwd": work_dir, "shell": shell})
+            deadline = t0 + max(5, timeout_sec)
+            while True:
+                remaining = max(0.05, deadline - time.monotonic())
+                if time.monotonic() >= deadline:
+                    try:
+                        proc.kill()
+                    except OSError:
+                        pass
+                    emit("chunk", {"text": "\n[wb-server] Execution timeout reached; process terminated.\n"})
+                    break
+                try:
+                    kind, payload = q.get(timeout=min(0.4, remaining))
+                except queue.Empty:
+                    if proc.poll() is not None and not rt.is_alive():
+                        break
+                    continue
+                if kind == "chunk":
+                    emit("chunk", {"text": payload})
+                elif kind == "error":
+                    emit("chunk", {"text": f"\n[stream error] {payload}\n"})
+                elif kind == "eof":
+                    break
+
+            exit_code = proc.wait(timeout=5)
+            emit("done", {
+                "taskId": task_id,
+                "exitCode": exit_code,
+                "ok": exit_code == 0,
+                "durationMs": int((time.monotonic() - t0) * 1000),
+            })
+            self.wfile.write(b"0\r\n\r\n")
+            self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        finally:
+            with ACTIVE_TASKS_LOCK:
+                ACTIVE_TASKS.pop(task_id, None)
+            try:
+                os.remove(tmp_file)
+            except OSError:
+                pass
+
+    def _handle_deploy_run(self, body: dict):
+        """Multi-threaded software deployment pipeline (download -> install -> auto-config -> launch) with live SSE."""
+        task_id = str(body.get("taskId") or f"dep_{uuid.uuid4().hex[:8]}")
+        mode = str(body.get("mode") or "direct").lower()
+        mirror = str(body.get("mirror") if body.get("mirror") is not None else "https://ghfast.top/")
+        concurrency = max(1, min(8, int(body.get("concurrency") or 4)))
+        global_auto_launch = bool(body.get("autoLaunch", True))
+        items = body.get("items") or []
+        profile = body.get("profile") or {}
+        if not isinstance(items, list) or not items:
+            self._send_json(400, {"ok": False, "error": "items list is required"})
+            return
+
+        self.send_response(200)
+        self._send_cors_headers()
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+
+        emit_lock = threading.Lock()
+
+        def emit(event_name: str, data_obj: dict):
+            payload_bytes = f"event: {event_name}\ndata: {json.dumps(data_obj, ensure_ascii=False)}\n\n".encode("utf-8")
+            frame = f"{len(payload_bytes):x}\r\n".encode("ascii") + payload_bytes + b"\r\n"
+            with emit_lock:
+                self.wfile.write(frame)
+                self.wfile.flush()
+
+        q = queue.Queue()
+        cancel_ev = threading.Event()
+        child_procs = []
+        child_lock = threading.Lock()
+        t0 = time.monotonic()
+
+        with ACTIVE_TASKS_LOCK:
+            ACTIVE_TASKS[task_id] = {"proc": None, "cancel": cancel_ev, "procs": child_procs, "lock": child_lock, "startedAt": t0}
+
+        def log(tag: str, msg: str):
+            ts = time.strftime("%H:%M:%S")
+            q.put(("chunk", f"[{ts}] [{tag}] {msg}\n"))
+
+        def orchestrator():
+            try:
+                log("Deploy", f"开始多线程部署：{len(items)} 项 · 模式={mode} · 并发={concurrency} 线程")
+                outcomes = deploy_software_items(
+                    items=items,
+                    profile=profile,
+                    mode=mode,
+                    mirror=mirror,
+                    concurrency=concurrency,
+                    auto_launch=global_auto_launch,
+                    log_cb=log,
+                    cancel_ev=cancel_ev,
+                    child_procs=child_procs,
+                    child_lock=child_lock,
+                    listen_port=self.server.server_port,
+                )
+                ok_cnt = sum(1 for _, ok, _ in outcomes if ok)
+                fail_cnt = len(outcomes) - ok_cnt
+                elapsed = round(time.monotonic() - t0, 1)
+                log("Deploy", f"=== 全部任务结束 ({elapsed}s)：成功 {ok_cnt} 项 / 失败 {fail_cnt} 项 ===")
+                q.put(("done", 0 if fail_cnt == 0 else 1))
+            except Exception as exc:
+                log("Deploy", f"❌ 异常中止: {exc}")
+                q.put(("done", 1))
+
+        ot = threading.Thread(target=orchestrator, daemon=True)
+        ot.start()
+
+        try:
+            emit("start", {"taskId": task_id, "mode": mode, "concurrency": concurrency})
+            exit_code = 0
+            while True:
+                kind, payload = q.get()
+                if kind == "chunk":
+                    emit("chunk", {"text": payload})
+                elif kind == "done":
+                    exit_code = int(payload)
+                    break
+            emit("done", {
+                "taskId": task_id,
+                "exitCode": exit_code,
+                "ok": exit_code == 0,
+                "durationMs": int((time.monotonic() - t0) * 1000),
+            })
+            self.wfile.write(b"0\r\n\r\n")
+            self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            cancel_ev.set()
+        finally:
+            with ACTIVE_TASKS_LOCK:
+                ACTIVE_TASKS.pop(task_id, None)
+
+    def _handle_api_post(self, path: str, qs: dict):
+        if path == "/api/exec/stream":
+            body = self._read_json_body()
+            self._handle_exec_stream(body)
+            return
+
+        if path == "/api/deploy/run":
+            body = self._read_json_body()
+            self._handle_deploy_run(body)
+            return
+
+        body = self._read_json_body()
+
+        if path == "/api/server/upgrade":
+            res = trigger_self_upgrade(
+                listen_port=int(body.get("port") or self.server.server_port),
+                base_url=str(body.get("baseUrl") or ""),
+                token=str(body.get("token") if body.get("token") is not None else AUTH_TOKEN),
+            )
+            self._send_json(200, res)
+            return
+
+        if path == "/api/exec":
+            cmd = str(body.get("command") or "")
+            if not cmd.strip():
+                self._send_json(400, {"ok": False, "error": "Empty command"})
+                return
+            res = self._run_command_sync(
+                cmd,
+                shell=str(body.get("shell") or "ps"),
+                cwd=str(body.get("cwd") or ""),
+                timeout_sec=int(body.get("timeoutSec") or 180),
+            )
+            self._send_json(200, res)
+            return
+
+        if path == "/api/exec/kill":
+            task_id = str(body.get("taskId") or "")
+            killed = False
+            with ACTIVE_TASKS_LOCK:
+                item = ACTIVE_TASKS.get(task_id)
+                if item:
+                    if item.get("cancel"):
+                        item["cancel"].set()
+                        killed = True
+                    procs_to_kill = []
+                    if item.get("proc") is not None:
+                        procs_to_kill.append(item["proc"])
+                    if item.get("procs"):
+                        procs_to_kill.extend(item["procs"])
+                    for p in procs_to_kill:
+                        if p and p.poll() is None:
+                            try:
+                                if os.name == "nt":
+                                    subprocess.call(
+                                        ["taskkill.exe", "/F", "/T", "/PID", str(p.pid)],
+                                        stdout=subprocess.DEVNULL,
+                                        stderr=subprocess.DEVNULL,
+                                    )
+                                else:
+                                    p.kill()
+                                killed = True
+                            except OSError:
+                                pass
+            self._send_json(200, {"ok": True, "killed": killed, "taskId": task_id})
+            return
+
+        if path == "/api/fs/write":
+            raw_path = str(body.get("path") or "").strip()
+            content = str(body.get("content") if body.get("content") is not None else "")
+            encoding = str(body.get("encoding") or "utf-8").lower()
+            make_backup = bool(body.get("backup", False))
+            if not raw_path:
+                self._send_json(400, {"ok": False, "error": "path is required"})
+                return
+            target = Path(raw_path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            backup_path = ""
+            if make_backup and target.is_file():
+                backup_path = str(target) + ".bak-" + time.strftime("%Y%m%d-%H%M%S")
+                shutil.copy2(str(target), backup_path)
+            if encoding == "utf-8-bom":
+                raw_bytes = b"\xef\xbb\xbf" + content.encode("utf-8")
+            elif encoding == "gbk":
+                raw_bytes = content.encode("gb18030", errors="replace")
+            elif encoding == "utf-16":
+                raw_bytes = content.encode("utf-16")
+            else:
+                raw_bytes = content.encode("utf-8")
+            tmp_target = target.with_name(target.name + ".wbtmp")
+            tmp_target.write_bytes(raw_bytes)
+            os.replace(str(tmp_target), str(target))
+            self._send_json(200, {
+                "ok": True,
+                "path": str(target),
+                "size": len(raw_bytes),
+                "encoding": encoding,
+                "backup": backup_path,
+            })
+            return
+
+        if path == "/api/fs/upload":
+            dir_path = str(body.get("dir") or str(get_downloads_dir())).strip()
+            name = os.path.basename(str(body.get("name") or "").strip())
+            b64 = str(body.get("base64") or "")
+            if not name:
+                self._send_json(400, {"ok": False, "error": "name is required"})
+                return
+            dest_dir = Path(dir_path)
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            dest = dest_dir / name
+            raw_bytes = base64.b64decode(b64)
+            dest.write_bytes(raw_bytes)
+            self._send_json(200, {"ok": True, "path": str(dest), "size": len(raw_bytes)})
+            return
+
+        if path == "/api/fs/mkdir":
+            raw_path = str(body.get("path") or "").strip()
+            if not raw_path:
+                self._send_json(400, {"ok": False, "error": "path is required"})
+                return
+            Path(raw_path).mkdir(parents=True, exist_ok=True)
+            self._send_json(200, {"ok": True, "path": raw_path})
+            return
+
+        if path == "/api/fs/rename":
+            src = str(body.get("from") or "").strip()
+            dst = str(body.get("to") or "").strip()
+            if not src or not dst:
+                self._send_json(400, {"ok": False, "error": "from and to are required"})
+                return
+            os.replace(src, dst)
+            self._send_json(200, {"ok": True, "from": src, "to": dst})
+            return
+
+        if path == "/api/fs/delete":
+            raw_path = str(body.get("path") or "").strip()
+            if not raw_path or len(raw_path) <= 3:
+                self._send_json(400, {"ok": False, "error": "Refusing to delete empty or drive root path"})
+                return
+            target = Path(raw_path)
+            if not target.exists():
+                self._send_json(404, {"ok": False, "error": f"Path not found: {raw_path}"})
+                return
+            if target.is_dir():
+                shutil.rmtree(str(target))
+            else:
+                target.unlink()
+            self._send_json(200, {"ok": True, "deleted": raw_path})
+            return
+
+        if path == "/api/launch":
+            info = launch_program(
+                target=str(body.get("path") or ""),
+                args=body.get("args"),
+                cwd=str(body.get("cwd") or ""),
+                admin=bool(body.get("admin", False)),
+            )
+            self._send_json(200, {"ok": True, **info})
+            return
+
+        if path == "/api/processes/kill":
+            pid = int(body.get("pid") or 0)
+            if pid <= 4 or pid == os.getpid():
+                self._send_json(400, {"ok": False, "error": f"Refusing to kill protected PID {pid}"})
+                return
+            if os.name == "nt":
+                rc = subprocess.call(
+                    ["taskkill.exe", "/F", "/PID", str(pid)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                if rc != 0:
+                    self._send_json(500, {"ok": False, "error": f"taskkill failed with exit code {rc}"})
+                    return
+            else:
+                os.kill(pid, 9)
+            self._send_json(200, {"ok": True, "killedPid": pid})
+            return
+
+        if path == "/api/tailscale/firewall":
+            port = int(body.get("port") or self.server.server_port)
+            res = open_firewall_port(port)
+            self._send_json(200 if res.get("ok") else 500, res)
+            return
+
+        if path == "/api/clipboard":
+            write_host_clipboard(str(body.get("text") or ""))
+            self._send_json(200, {"ok": True})
+            return
+
+        if path == "/api/vault/sync-github":
+            try:
+                res = sync_vault_to_github(
+                    vault_obj=body.get("vaultObj"),
+                    github_token=str(body.get("githubToken") or ""),
+                    repo=str(body.get("repo") or ""),
+                    branch=str(body.get("branch") or "main"),
+                    commit_message=str(body.get("commitMessage") or ""),
+                )
+                self._send_json(200 if res.get("ok") else (400 if res.get("needsToken") else 502), res)
+            except ValueError as ve:
+                self._send_json(400, {"ok": False, "error": str(ve)})
+            return
+
+        # ── Stage 2/3 WebOS Runtime POST Endpoints ──
+        if path == "/api/state" and STATE_STORE:
+            patch = body.get("state") if isinstance(body.get("state"), dict) else body
+            res = STATE_STORE.save(patch, replace=bool(body.get("replace", False)))
+            self._send_json(200, res)
+            return
+
+        if path == "/api/jobs/run" and JOB_MANAGER:
+            cmd = str(body.get("command") or "")
+            if not cmd.strip():
+                self._send_json(400, {"ok": False, "error": "Empty command"})
+                return
+            cwd = str(body.get("cwd") or "")
+            work_dir = cwd if (cwd and os.path.isdir(cwd)) else str(get_sandbox_user_home())
+            job = JOB_MANAGER.start_job(
+                title=str(body.get("title") or "后台持久化任务"),
+                command=cmd,
+                shell=str(body.get("shell") or "ps"),
+                cwd=work_dir,
+                env=get_process_env(),
+                build_cmd_fn=build_shell_command,
+                decode_fn=decode_console_line,
+            )
+            self._send_json(200, {"ok": True, "job": job.summary()})
+            return
+
+        if path == "/api/jobs/kill" and JOB_MANAGER:
+            killed = JOB_MANAGER.kill_job(str(body.get("id") or body.get("jobId") or ""))
+            self._send_json(200, {"ok": True, "killed": killed})
+            return
+
+        if path == "/api/jobs/clear" and JOB_MANAGER:
+            removed = JOB_MANAGER.clear_finished()
+            self._send_json(200, {"ok": True, "removed": removed})
+            return
+
+        if path == "/api/services/start" and SERVICE_MANAGER:
+            svc = SERVICE_MANAGER.start_service(body, str(get_sandbox_user_home()))
+            self._send_json(200, {"ok": True, "service": svc})
+            return
+
+        if path == "/api/services/stop" and SERVICE_MANAGER:
+            stopped = SERVICE_MANAGER.stop_service(str(body.get("id") or ""))
+            self._send_json(200, {"ok": True, "stopped": stopped})
+            return
+
+        if path == "/api/services/delete" and SERVICE_MANAGER:
+            deleted = SERVICE_MANAGER.delete_service(str(body.get("id") or ""))
+            self._send_json(200, {"ok": True, "deleted": deleted})
+            return
+
+        if path == "/api/ignition/start" and IGNITION_MANAGER:
+            res = IGNITION_MANAGER.start(body)
+            self._send_json(200, res)
+            return
+
+        if path == "/api/ignition/retry" and IGNITION_MANAGER:
+            stage_id = str(body.get("stageId") or "").strip()
+            res = IGNITION_MANAGER.retry(stage_id=stage_id)
+            self._send_json(200 if res.get("ok") else 409, res)
+            return
+
+        if path == "/api/ignition/stop" and IGNITION_MANAGER:
+            res = IGNITION_MANAGER.stop()
+            self._send_json(200, res)
+            return
+
+        if path == "/api/plugins/reload" and PLUGIN_MANAGER:
+            plugins = PLUGIN_MANAGER.reload()
+            self._send_json(200, {"ok": True, "plugins": plugins})
+            return
+
+        if path == "/api/plugins/create" and PLUGIN_MANAGER:
+            res = PLUGIN_MANAGER.create_scaffold(str(body.get("name") or "custom_ext"))
+            self._send_json(200, res)
+            return
+
+        if path.startswith("/api/ext/") and PLUGIN_MANAGER:
+            ctx = build_plugin_ctx(self.server.server_port)
+            res = PLUGIN_MANAGER.dispatch_post(path, body, ctx)
+            if res is not None:
+                self._send_json(200 if res.get("ok", True) else 500, res)
+                return
+
+        self._send_json(404, {"ok": False, "error": f"Unknown POST endpoint: {path}"})
+
+
+class ThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+def configure_detached_stdio(log_file: str = ""):
+    """Ensure stdio streams are valid when launched detached (WMI / DETACHED_PROCESS)."""
+    try:
+        devnull = open(os.devnull, "r")
+        sys.stdin = devnull
+    except Exception:
+        pass
+    if log_file:
+        try:
+            lp = Path(log_file)
+            lp.parent.mkdir(parents=True, exist_ok=True)
+            fh = open(str(lp), "a", encoding="utf-8", errors="replace", buffering=1)
+            sys.stdout = fh
+            sys.stderr = fh
+            return
+        except Exception:
+            pass
+    # If started headless without a console, guard None/invalid handles
+    for attr in ("stdout", "stderr"):
+        stream = getattr(sys, attr, None)
+        if stream is None:
+            try:
+                setattr(sys, attr, open(os.devnull, "w", encoding="utf-8"))
+            except Exception:
+                pass
+
+
+def main():
+    global AUTH_TOKEN, STATIC_ROOT, LISTEN_PORT
+    parser = argparse.ArgumentParser(description="Web Bridge v4 Standalone Local WebOS Server")
+    parser.add_argument("--host", default="0.0.0.0", help="Bind address (default: 0.0.0.0)")
+    parser.add_argument("--port", type=int, default=18999, help="Listen port (default: 18999)")
+    parser.add_argument("--root", default="", help="Static frontend directory containing index.html")
+    parser.add_argument("--token", default="", help="Optional API token (header X-WB-Token)")
+    parser.add_argument("--log-file", default="", help="Write server logs to file (recommended for detached start)")
+    parser.add_argument("--auto-ignite", action="store_true", help="Automatically trigger Multi-Stage Ignition Pipeline on startup")
+    parser.add_argument("--ignition-file", default="", help="Optional JSON file containing ignition config & deployProfile")
+    args = parser.parse_args()
+
+    configure_detached_stdio(args.log_file)
+
+    AUTH_TOKEN = args.token.strip()
+    LISTEN_PORT = int(args.port)
+    if args.root:
+        STATIC_ROOT = Path(args.root).resolve()
+
+    init_webos_runtime()
+    server = ThreadingHTTPServer((args.host, args.port), BridgeHandler)
+
+    if args.auto_ignite and IGNITION_MANAGER:
+        def _auto_ignite_boot():
+            time.sleep(0.45)
+            req_payload = {}
+            if args.ignition_file:
+                try:
+                    p = Path(args.ignition_file)
+                    if p.is_file():
+                        req_payload = json.loads(p.read_text(encoding="utf-8-sig"))
+                except Exception as exc:
+                    try:
+                        print(f"[wb-server] ignition-file load failed: {exc}", flush=True)
+                    except Exception:
+                        pass
+            try:
+                IGNITION_MANAGER.start(req_payload)
+            except Exception as exc:
+                try:
+                    print(f"[wb-server] auto-ignite start failed: {exc}", flush=True)
+                except Exception:
+                    pass
+
+        threading.Thread(target=_auto_ignite_boot, daemon=True).start()
+    try:
+        print(
+            f"[wb-server v{SERVER_VERSION}] Listening on http://{args.host}:{args.port} "
+            f"(PC: http://127.0.0.1:{args.port} | MuMu: http://10.0.2.2:{args.port}) "
+            f"| staticRoot={STATIC_ROOT} | uiReady={(STATIC_ROOT / 'index.html').is_file()}",
+            flush=True,
+        )
+    except Exception:
+        pass
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        try:
+            print("\n[wb-server] Shutting down.", flush=True)
+        except Exception:
+            pass
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()
