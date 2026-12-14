@@ -175,6 +175,22 @@ if (-not $processId) {
 }
 
 Write-Output 'WB_START_REQUEST_ACCEPTED=1'
+
+$healthOk = $false
+for ($i = 0; $i -lt 5; $i++) {
+    Start-Sleep -Milliseconds 200
+    try {
+        $health = Invoke-RestMethod -Uri ("http://127.0.0.1:{0}/api/v1/health" -f $Port) -TimeoutSec 1
+        if ($health.ok) { $healthOk = $true; break }
+    } catch {}
+}
+if ($healthOk) {
+    Write-Output 'WB_HEALTH=OK'
+} else {
+    Write-Output 'WB_HEALTH=PENDING'
+    if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 12 }
+    if (Test-Path -LiteralPath $errLog) { Get-Content -LiteralPath $errLog -Tail 12 }
+}
 Write-Output ("WB_PID={0}" -f $processId)
 Write-Output ("WB_METHOD={0}" -f $method)
 Write-Output ("WB_URL_PC=http://127.0.0.1:{0}/" -f $Port)
