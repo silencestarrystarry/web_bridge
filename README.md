@@ -99,6 +99,17 @@ node --check web/app.js
 
 The agent can execute commands and manipulate files with the permissions of the account that starts it. Keep it on loopback unless remote access is required. Remote binding requires a token; do not expose the port to the public internet. The TaskManager compatibility console is a separate, legacy high-privilege path and should only be used on a trusted local host. Browser CORS policy is not authentication.
 
+## GitHub Pages static shell
+
+The static front-end is mirrored on the gh-pages branch. To activate the Pages URL, perform the one-time repository setting:
+
+1. Open Settings → Pages.
+2. Under Build and deployment, choose Deploy from a branch.
+3. Select branch gh-pages and folder /(root), then Save.
+4. The expected URL is https://silencestarrystarry.github.io/web_bridge/.
+
+The connected GitHub App can push the branch but cannot create or enable a Pages site through repository settings. The static Pages page is a launcher / preview; for filesystem and terminal access, start the native agent and open its same-origin URL (127.0.0.1 or 10.0.2.2). This avoids cross-origin HTTPS-to-private-HTTP browser restrictions.
+
 ## Current scope
 
 This rebuild establishes the new layout, API contract, detached bootstrap path, file editor, app launcher and asynchronous terminal. It is a development branch and must pass the included tests and real Windows / MuMu smoke tests before being treated as a production replacement.
