@@ -2,8 +2,16 @@
   "use strict";
   var $ = function (selector, root) { return (root || document).querySelector(selector); };
   var app = $("#app");
-  var initialBaseUrl = localStorage.getItem("wb.baseUrl") ||
-    ((location.port && location.protocol === "http:") ? location.origin : "http://127.0.0.1:18999");
+  var savedBaseUrl = localStorage.getItem("wb.baseUrl") || "";
+  var isAndroidBrowser = /Android/i.test(navigator.userAgent || "");
+  var agentOrigin = location.protocol === "http:" && location.port === "18999" ? location.origin : "";
+  var defaultBaseUrl = agentOrigin || (isAndroidBrowser ? "http://10.0.2.2:18999" : "http://127.0.0.1:18999");
+  var savedLocalhost = /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?(?:\/|$)/i.test(savedBaseUrl);
+  var savedLegacyTaskManager = /:59997(?:[/?#]|$)/.test(savedBaseUrl);
+  var initialBaseUrl = agentOrigin || (!savedBaseUrl || savedLegacyTaskManager || (isAndroidBrowser && savedLocalhost) ? defaultBaseUrl : savedBaseUrl);
+  if (initialBaseUrl !== savedBaseUrl) {
+    try { localStorage.setItem("wb.baseUrl", initialBaseUrl); } catch (_) {}
+  }
   function loadDeviceKeys() {
     try {
       var items = JSON.parse(localStorage.getItem("wb.deviceKeys.v2") || "[]");
@@ -95,6 +103,19 @@
     document.body.appendChild(node); setTimeout(function () { node.remove(); }, 2600);
   }
   function url(path) { return state.baseUrl.replace(/\/+$/, "") + path; }
+  function connectionErrorMessage(error) {
+    var message = error && error.message ? error.message : String(error || "未知错误");
+    if (error && error.name === "AbortError") {
+      return "连接超时：" + state.baseUrl + "。请确认服务端已启动并监听 18999。";
+    }
+    if (/Failed to fetch|NetworkError|Load failed|fetch failed/i.test(message)) {
+      var hint = /Android/i.test(navigator.userAgent || "")
+        ? "若当前在 MuMu 中，请使用 http://10.0.2.2:18999，或直接在模拟器打开该地址。"
+        : "请确认服务端已启动并监听 18999；若从 GitHub Pages 访问本机服务，请检查浏览器的本地网络访问权限。";
+      return "无法访问 " + state.baseUrl + "。" + hint;
+    }
+    return message;
+  }
   async function signedFetch(path, options) {
     options = Object.assign({}, options || {});
     var method = String(options.method || "GET").toUpperCase();
@@ -804,7 +825,8 @@
     $("#pane").innerHTML = paneHead("连接设置", "独立服务端连接", '<button class="btn primary" id="settings-save">保存并测试</button>') +
       '<div class="pane-body"><div class="settings-grid">' +
       '<div class="settings-card"><h3>服务端地址</h3><div class="param"><label class="label">API 地址</label><input class="field" id="setting-url" value="' + esc(state.baseUrl) + '" placeholder="http://127.0.0.1:18999"></div>' +
-      '<div class="help">签名身份：' + esc(authText) + '</div><div class="help">所有管理 API 使用 ECDSA P-256 私钥签名；服务端仅保存 SSH 格式公钥。</div></div>' +
+      '<div class="help">签名身份：' + esc(authText) + '</div><div class="help">所有管理 API 使用 ECDSA P-256 私钥签名；服务端仅保存 SSH 格式公钥。</div>' +
+      '<div class="help">PC：通常使用 http://127.0.0.1:18999。MuMu：使用 http://10.0.2.2:18999；也可以直接在模拟器打开该地址，避免跨域和本地网络权限问题。</div></div>' +
       '<div class="settings-card"><h3>部署与设备授权</h3><div class="help">在部署页面生成公钥和启动指令，也可以添加、复制、改名或撤销其他设备的公钥。</div>' +
       '<button class="btn primary" id="go-deploy">打开部署与授权</button></div>' +
       '<div class="settings-card"><h3>手动启动</h3><div class="help">服务端启动时必须提供至少一个 --authorized-key。建议使用部署页面生成的完整命令。</div>' +
@@ -830,7 +852,7 @@
       renderHome();
     } catch (error) {
       setConnected(null);
-      toast("连接失败：" + error.message);
+      toast("连接失败：" + connectionErrorMessage(error));
     }
   }
   async function refreshStatus() {
@@ -852,7 +874,7 @@
       if (state.active === "home") renderHome();
     } catch (error) {
       setConnected(state.health);
-      toast("服务端状态异常：" + error.message);
+      toast("服务端状态异常：" + connectionErrorMessage(error));
     }
   }
   function termLine(text, cls) {
@@ -925,7 +947,7 @@
       }
     } catch (error) {
       setConnected(null);
-      $("#term-context").textContent = "未连接 · " + state.baseUrl;
+      $("#term-context").textContent = "未连接 · " + state.baseUrl + " · " + connectionErrorMessage(error);
       navigate("deploy");
     }
     if (state.active === "home" && state.system) renderHome();
