@@ -1,13 +1,14 @@
 import { escapeHtml, copyTextSafe, showToast } from "./dom.js";
 import { resolveAssetUrl } from "../core/template-engine.js";
 import { buildMiniIgnitionCommand } from "../core/ignition-profile.js";
+import { getClientIdentitySummary } from "../core/identity.js";
 
 /**
  * Build a compact pure-ASCII PowerShell one-liner (< 550 chars) that downloads
  * `server/start-server.ps1` with China mirror failover and launches wb_server.py.
  */
-export function buildBootstrapCommand({ baseRoot, port = 18999, token = "", autoIgnite = false } = {}) {
-  return buildMiniIgnitionCommand({ baseRoot, port, token, autoIgnite });
+export function buildBootstrapCommand({ baseRoot, port = 18999, authorizedKey = "", allowedOrigin = "", autoIgnite = false } = {}) {
+  return buildMiniIgnitionCommand({ baseRoot, port, authorizedKey, allowedOrigin, autoIgnite });
 }
 
 export function createTmBootstrapView({
@@ -22,6 +23,8 @@ export function createTmBootstrapView({
   let deployPort = 18999;
   let tmDraftShell = "ps";
   let tmDraftCmd = "$PSVersionTable.PSVersion; whoami; hostname";
+  let identitySummary = null;
+  let identityError = "";
 
   function deriveHostFromUrl(urlStr, fallback = "127.0.0.1") {
     try {
@@ -36,15 +39,21 @@ export function createTmBootstrapView({
     const health = state.agentHealth || {};
     const tmHealth = state.tmHealth || {};
     const isRunning = Boolean(state.runningTask);
-    const bootCmd = buildBootstrapCommand({
-      baseRoot: state.runtime && state.runtime.baseRoot,
-      port: deployPort,
-      token: state.agentToken,
-      autoIgnite: true
-    });
-    const manualPyCmd = `python server/wb_server.py --host 0.0.0.0 --port ${deployPort}${
-      state.agentToken ? ` --token ${state.agentToken}` : ""
-    }`;
+    const allowedOrigin = typeof location !== "undefined" ? location.origin : "";
+    const bootCmd = identitySummary
+      ? buildBootstrapCommand({
+          baseRoot: state.runtime && state.runtime.baseRoot,
+          port: deployPort,
+          authorizedKey: identitySummary.publicKey,
+          allowedOrigin,
+          autoIgnite: true
+        })
+      : "";
+    const manualPyCmd = identitySummary
+      ? "python server/wb_server.py --host 0.0.0.0 --port " + deployPort +
+        " --authorized-key '" + identitySummary.publicKey + "'" +
+        (allowedOrigin ? " --origin '" + allowedOrigin.replace(/'/g, "''") + "'" : "")
+      : "浏览器 Ed25519 密钥尚未就绪";
 
     const pcUrl = `http://127.0.0.1:${deployPort}/`;
     const mumuUrl = `http://10.0.2.2:${deployPort}/`;
@@ -91,16 +100,21 @@ export function createTmBootstrapView({
                  </div>`
           }
 
-          <div style="display:grid;grid-template-columns:110px 1fr auto;gap:8px;align-items:end;margin-bottom:10px">
+          <div style="display:grid;grid-template-columns:110px minmax(0,1fr);gap:8px;align-items:end;margin-bottom:10px">
             <div class="param-field">
               <label for="tm-deploy-port">监听端口</label>
               <input type="number" id="tm-deploy-port" value="${escapeHtml(deployPort)}" min="1024" max="65535" />
             </div>
             <div class="param-field">
-              <label for="tm-agent-token">访问令牌 X-WB-Token（可选，外网/Tailscale 建议设置）</label>
-              <input type="text" id="tm-agent-token" value="${escapeHtml(state.agentToken || "")}" placeholder="留空表示局域网/本机免密访问" spellcheck="false" />
+              <label>浏览器设备身份 · Ed25519</label>
+              <div style="display:flex;gap:8px;align-items:center;min-height:34px">
+                <code style="font-size:12px">${identitySummary ? escapeHtml(identitySummary.id) : "生成中..."}</code>
+                <button type="button" class="btn btn-secondary btn-xs" id="tm-copy-public-key" ${identitySummary ? "" : "disabled"}>复制公钥</button>
+              </div>
             </div>
-            <button type="button" class="btn btn-secondary" id="tm-save-token" style="height:34px">保存令牌并重连</button>
+          </div>
+          <div style="font-size:12px;color:var(--text-secondary);margin:-2px 0 10px">
+            ${identityError ? '<span style="color:#b91c1c">' + escapeHtml(identityError) + '</span>' : "私钥仅保存在当前浏览器的 IndexedDB；部署命令只包含公钥和页面 Origin，不需要手动输入 Token。"}
           </div>
 
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
@@ -140,7 +154,7 @@ export function createTmBootstrapView({
               <span style="font-size:12px;font-weight:600;color:var(--text-secondary)">方式 A：零下载一键拉取并后台启动（PowerShell）</span>
               <button type="button" class="btn btn-ghost btn-xs" id="tm-copy-ps-manual">📋 复制</button>
             </div>
-            <pre class="cmd-preview-code" style="max-height:92px">${escapeHtml(bootCmd)}</pre>
+            <textarea id="tm-bootstrap-command" rows="4" spellcheck="false" class="cmd-preview-code" style="width:100%;max-height:150px;resize:vertical">${escapeHtml(bootCmd || identityError || "正在生成设备密钥...")}</textarea>
           </div>
 
           <div>
@@ -204,13 +218,13 @@ export function createTmBootstrapView({
       }
     });
 
-    const tokenInput = container.querySelector("#tm-agent-token");
-    container.querySelector("#tm-save-token").onclick = () => {
-      const nextToken = tokenInput.value.trim();
-      store.setState({ agentToken: nextToken });
-      showToast("访问令牌已保存，正在重新连接...");
-      onProbeAgent();
-    };
+    const copyPublicKeyBtn = container.querySelector("#tm-copy-public-key");
+    if (copyPublicKeyBtn && identitySummary) {
+      copyPublicKeyBtn.onclick = async () => {
+        const ok = await copyTextSafe(identitySummary.publicKey);
+        showToast(ok ? "已复制 Ed25519 公钥" : "复制失败");
+      };
+    }
 
     const copyMumuBtn = container.querySelector("#tm-copy-mumu-url");
     if (copyMumuBtn) {
@@ -223,9 +237,7 @@ export function createTmBootstrapView({
     const selfUpgBtn = container.querySelector("#tm-btn-self-upgrade");
     if (selfUpgBtn && typeof onUpgradeOwnServer === "function") {
       selfUpgBtn.onclick = () => {
-        const tok = tokenInput.value.trim();
-        store.setState({ agentToken: tok });
-        onUpgradeOwnServer({ port: deployPort, token: tok });
+        onUpgradeOwnServer({ port: deployPort });
       };
     }
 
@@ -233,26 +245,42 @@ export function createTmBootstrapView({
     if (autoIgnBtn) {
       autoIgnBtn.onclick = () => {
         const tmUrl = container.querySelector("#tm-base-input").value.trim() || state.tmBaseUrl;
-        const tok = tokenInput.value.trim();
-        store.setState({ tmBaseUrl: tmUrl, agentToken: tok, activeNav: "webos" });
-        onBootstrapViaTm({ tmBaseUrl: tmUrl, port: deployPort, token: tok, autoIgnite: true });
+        store.setState({ tmBaseUrl: tmUrl, activeNav: "webos" });
+        onBootstrapViaTm({
+          tmBaseUrl: tmUrl,
+          port: deployPort,
+          authorizedKey: identitySummary && identitySummary.publicKey,
+          allowedOrigin: typeof location !== "undefined" ? location.origin : "",
+          autoIgnite: true
+        });
       };
     }
 
     container.querySelector("#tm-btn-bootstrap").onclick = () => {
       const tmUrl = container.querySelector("#tm-base-input").value.trim() || state.tmBaseUrl;
-      const tok = tokenInput.value.trim();
-      store.setState({ tmBaseUrl: tmUrl, agentToken: tok });
-      onBootstrapViaTm({ tmBaseUrl: tmUrl, port: deployPort, token: tok, autoIgnite: false });
+      store.setState({ tmBaseUrl: tmUrl });
+      onBootstrapViaTm({
+        tmBaseUrl: tmUrl,
+        port: deployPort,
+        authorizedKey: identitySummary && identitySummary.publicKey,
+        allowedOrigin: typeof location !== "undefined" ? location.origin : "",
+        autoIgnite: false
+      });
     };
 
+    const getEditedBootstrapCommand = () => {
+      const editor = container.querySelector("#tm-bootstrap-command");
+      return editor ? editor.value.trim() : bootCmd;
+    };
     container.querySelector("#tm-copy-boot").onclick = async () => {
-      const ok = await copyTextSafe(bootCmd);
-      showToast(ok ? "已复制一键部署命令" : "复制失败");
+      const command = getEditedBootstrapCommand();
+      const ok = Boolean(command) && await copyTextSafe(command);
+      showToast(ok ? "已复制部署命令" : "请先生成并检查部署命令");
     };
     container.querySelector("#tm-copy-ps-manual").onclick = async () => {
-      const ok = await copyTextSafe(bootCmd);
-      showToast(ok ? "已复制 PowerShell 启动命令" : "复制失败");
+      const command = getEditedBootstrapCommand();
+      const ok = Boolean(command) && await copyTextSafe(command);
+      showToast(ok ? "已复制 PowerShell 启动命令" : "请先生成并检查部署命令");
     };
     container.querySelector("#tm-copy-py-manual").onclick = async () => {
       const ok = await copyTextSafe(manualPyCmd);
@@ -313,6 +341,15 @@ export function createTmBootstrapView({
       }
     });
   }
+
+  getClientIdentitySummary().then((summary) => {
+    identitySummary = summary;
+    identityError = "";
+    render();
+  }).catch((error) => {
+    identityError = error && error.message ? error.message : String(error);
+    render();
+  });
 
   return { render, resolveAssetUrl };
 }
