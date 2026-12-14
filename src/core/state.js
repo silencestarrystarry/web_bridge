@@ -42,7 +42,6 @@ export const DEFAULT_DEPLOY_PROFILE = {
 const DEFAULT_PERSISTED = {
   backendMode: "agent",
   agentBaseUrl: "",
-  agentToken: "", // Deprecated: v5 uses Ed25519 request signatures; no bearer token is persisted.
   tmBaseUrl: "",
   activeNav: "webos",
   activeGroupId: "all",
@@ -85,6 +84,11 @@ export function createStore(initialRuntime = {}) {
     try {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === "object") {
+        // Remove the legacy bearer token from old v2/v4 localStorage snapshots.
+        if (Object.prototype.hasOwnProperty.call(parsed, "agentToken")) {
+          delete parsed.agentToken;
+          writeStorage(STORAGE_KEY, JSON.stringify(parsed));
+        }
         persisted = {
           ...DEFAULT_PERSISTED,
           ...parsed,
