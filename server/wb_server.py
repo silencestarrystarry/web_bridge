@@ -25,7 +25,7 @@ import uuid
 import webbrowser
 from pathlib import Path
 
-VERSION = "4.2.0"
+VERSION = "4.2.1"
 STARTED = time.time()
 SERVER_INSTANCE_ID = uuid.uuid4().hex
 SOURCE_ROOT = Path(__file__).resolve().parent.parent

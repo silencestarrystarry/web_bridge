@@ -171,9 +171,17 @@
   async function probe() {
     try {
       var data = await api("/api/v1/health", {signal:timeoutSignal(2500)});
+      if (data.authMode !== "ssh-p256-ecdsa-sha256" || !data.instanceId) {
+        state.serverInstanceId = "";
+        state.health = null;
+        var oldVersion = data.version ? (" v" + data.version) : "";
+        var oldMode = data.authMode || "未声明";
+        throw new Error("检测到不兼容的旧版服务端" + oldVersion + "（认证模式：" + oldMode +
+          "）。当前页面要求 SSH 公钥认证版本。请停止旧服务并重新部署。");
+      }
       state.health = data;
       if (data.serverTimeMs) state.serverClockOffsetMs = data.serverTimeMs - Date.now();
-      if (data.instanceId) state.serverInstanceId = data.instanceId;
+      state.serverInstanceId = data.instanceId;
       return data;
     } catch (error) { state.health = null; throw error; }
   }
@@ -602,7 +610,7 @@
         "\n\n这通常是浏览器 CORS / 混合内容 / Private Network Access 限制。请在 TaskManager 原生交互环境执行，或先打开同源服务端页面。";
     }
   }
-  var DEPLOY_REF = "workstation-rebuild";
+  var DEPLOY_SCRIPT_COMMIT = "756a18365c843d6ec358000a55c8cdd0c318c8d5";
   function deploymentKeys() {
     var source = state.serverKeys && state.serverKeys.length ? state.serverKeys : state.deviceKeys;
     var seen = {};
@@ -624,7 +632,7 @@
     var bind = $("#deploy-bind") ? $("#deploy-bind").value : "lan";
     var keyArg = keys.join(";");
     var scriptUrl = "https://testingcf.jsdelivr.net/gh/silencestarrystarry/web_bridge@" +
-      DEPLOY_REF + "/scripts/bootstrap-pubkey.ps1?v=pubkey-v4";
+      DEPLOY_SCRIPT_COMMIT + "/scripts/bootstrap-pubkey.ps1";
     var command = "$u=" + psq(scriptUrl) +
       ";$f=Join-Path $env:TEMP 'wb-bootstrap-pubkey.ps1';iwr $u -OutFile $f -UseBasicParsing -TimeoutSec 20;& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $f -Port " +
       port + " -AuthorizedKeys " + psq(keyArg);
@@ -873,8 +881,9 @@
       toast("状态已刷新");
       if (state.active === "home") renderHome();
     } catch (error) {
-      setConnected(state.health);
-      toast("服务端状态异常：" + connectionErrorMessage(error));
+      setConnected(state.health && state.health.authMode === "ssh-p256-ecdsa-sha256" ? state.health : null);
+      var prefix = state.health ? "健康检查正常，但工作 API 请求失败：" : "服务端状态异常：";
+      toast(prefix + connectionErrorMessage(error));
     }
   }
   function termLine(text, cls) {
@@ -941,7 +950,10 @@
           $("#shell").value = "sh"; state.shell = "sh";
         }
       } catch (authError) {
-        $("#term-context").textContent = "服务端在线 · 当前公钥未授权：" + authError.message;
+        var networkFailure = /Failed to fetch|NetworkError|Load failed|fetch failed/i.test(authError.message || "");
+        $("#term-context").textContent = networkFailure
+          ? "服务端健康检查通过，但受保护 API 请求失败（检查本地网络权限、CORS 或连接地址）：" + authError.message
+          : "服务端在线 · 当前公钥未授权：" + authError.message;
         navigate("deploy");
         return;
       }
