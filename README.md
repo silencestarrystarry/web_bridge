@@ -80,10 +80,10 @@ The agent refuses to reuse an older token-based server as the new public-key ser
 
 ## Other devices
 
-1. On each device, open the same deployment page and generate a separate device key.
+1. On each device, open the deployment page and generate a separate device key.
 2. Copy that device's SSH public key.
 3. On an already authorized browser, open Deployment & Authorization and paste the new public key. The running server adds it immediately and persists it.
-4. On the new device, copy its own connection link and open the local agent URL. Its private key is imported into that browser origin.
+4. On the new device, either use its connection link to import the private key into the agent origin, or open the agent directly and keep the key generated there. For MuMu, open http://10.0.2.2:18999/ inside the emulator, copy its newly generated public key, authorize it from the PC, then refresh the MuMu page.
 5. To revoke a device, use the revoke action in the authorized-device list. The server rejects that key from then on.
 
 The public-key list is also shown in the deployment page. You can copy individual keys, rename devices, edit the generated deployment command, and copy it for a future deployment.
