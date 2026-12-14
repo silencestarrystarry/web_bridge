@@ -31,12 +31,12 @@ Then open http://10.0.2.2:18999/ inside MuMu and enter the token in Settings. A 
 
 ## TaskManager one-click bootstrap
 
-The bootstrap downloads one generated server bundle, starts it as a detached process and immediately returns PID, URLs, token and log path. It does not synchronously wait for a long-running server process.
+The bootstrap downloads one generated server bundle, starts it as a detached process and immediately returns PID, URLs, token and log path. The `bootstrap-20261214.ps1` entrypoint is a new path to avoid stale CDN cache entries. CDN branch paths are used on the China-friendly mirror; immutable commit URLs and GitHub Raw are fallback sources. It does not synchronously wait for a long-running server process.
 
 From the TaskManager PowerShell console, run this compact command:
 
 ~~~powershell
-$u='https://testingcf.jsdelivr.net/gh/silencestarrystarry/web_bridge@workstation-rebuild/scripts/bootstrap-20261214.ps1';$f=Join-Path $env:TEMP 'wb-bootstrap.ps1';iwr $u -OutFile $f -UseBasicParsing -TimeoutSec 8;& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $f
+$u='https://testingcf.jsdelivr.net/gh/silencestarrystarry/web_bridge@workstation-rebuild/scripts/bootstrap-20261214.ps1';$f=Join-Path $env:TEMP 'wb-bootstrap.ps1';iwr $u -OutFile $f -UseBasicParsing -TimeoutSec 20;& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $f
 ~~~
 
 The output includes:

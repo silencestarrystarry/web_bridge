@@ -1,7 +1,7 @@
 # Web Bridge bootstrapper. Keep this short-running: no long health-check loop.
 param(
     [int]$Port = 18999,
-    [string]$BaseUrl = 'https://testingcf.jsdelivr.net/gh/silencestarry/web_bridge@8df14cb115292746a8da9802e9ab47301092008e/',
+    [string]$BaseUrl = 'https://testingcf.jsdelivr.net/gh/silencestarrystarry/web_bridge@workstation-rebuild/',
     [switch]$LoopbackOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -47,17 +47,19 @@ try {
     }
 } catch {}
 
-# Download exactly one self-contained server bundle. Use an immutable commit URL
-# and try multiple mirrors; a failed curl attempt must not suppress the PowerShell fallback.
+# Download the standalone server. Prefer branch URLs on the China-friendly mirror;
+# use immutable commit URLs on the official CDN / GitHub as fallbacks.
 $asset = 'dist/wb_server.py'
-$assetRef = '8df14cb115292746a8da9802e9ab47301092008e'
+$assetRef = 'b94b4e4115488eeb1a920a31386b1af1ac4908fd'
+$branch = 'workstation-rebuild'
 $urls = @(
     ($BaseUrl.TrimEnd('/') + '/' + $asset),
-    ('https://fastly.jsdelivr.net/gh/silencestarrystarry/web_bridge@' + $assetRef + '/' + $asset),
-    ('https://cdn.jsdelivr.net/gh/silencestarry/web_bridge@' + $assetRef + '/' + $asset),
-    ('https://gcore.jsdelivr.net/gh/silencestarry/web_bridge@' + $assetRef + '/' + $asset),
-    ('https://raw.githubusercontent.com/silencestarry/web_bridge/' + $assetRef + '/' + $asset),
-    ('https://silencestarry.github.io/web_bridge/' + $asset)
+    ('https://testingcf.jsdelivr.net/gh/silencestarrystarry/web_bridge@' + $branch + '/' + $asset),
+    ('https://fastly.jsdelivr.net/gh/silencestarrystarry/web_bridge@' + $branch + '/' + $asset),
+    ('https://cdn.jsdelivr.net/gh/silencestarrystarry/web_bridge@' + $assetRef + '/' + $asset),
+    ('https://gcore.jsdelivr.net/gh/silencestarrystarry/web_bridge@' + $assetRef + '/' + $asset),
+    ('https://raw.githubusercontent.com/silencestarrystarry/web_bridge/' + $assetRef + '/' + $asset),
+    ('https://silencestarrystarry.github.io/web_bridge/' + $asset)
 ) | Select-Object -Unique
 $tmp = $server + '.download'
 $downloaded = $false
@@ -83,7 +85,7 @@ foreach ($uri in $urls) {
         }
     }
 
-    # Invoke-WebRequest is also tried after curl failure, not only when curl is absent.
+    # Always try the PowerShell transport after a curl failure.
     if (-not $transferOk) {
         try {
             Invoke-WebRequest -Uri $uri -OutFile $tmp -UseBasicParsing -TimeoutSec 18
