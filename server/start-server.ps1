@@ -10,7 +10,8 @@ param(
     [int]$Port = 18999,
     [int]$KeeperPort = 18998,
     [string]$BaseUrl = 'https://ghfast.top/https://raw.githubusercontent.com/silencestarrystarry/web_bridge/main/',
-    [string]$Token = '',
+    [string]$AuthorizedKey = '',
+    [string]$AllowedOrigin = '',
     [string]$AppRoot = '',
     [switch]$SkipSync,
     [switch]$NoKeeper,
@@ -397,6 +398,7 @@ $logFile = Join-Path $appRoot 'server.log'
 
 $filesToSync = @(
     'server/wb_server.py',
+    'server/auth.py',
     'server/wb_keeper.py',
     'server/webos_runtime.py',
     'server/ignition_engine.py',
@@ -407,10 +409,11 @@ $filesToSync = @(
     'config/endpoints.json',
     'config/scoopfile.json',
     'config/software-catalog.json',
-    'config/vault.enc.json',
+    # Preserve the local encrypted vault; never download or overwrite it from a public source.
     'src/boot.js',
     'src/main.js',
     'src/core/state.js',
+    'src/core/identity.js',
     'src/core/transport.js',
     'src/core/template-engine.js',
     'src/core/ignition-profile.js',
@@ -445,8 +448,7 @@ function Stop-PortListener([int]$TargetPort) {
     } catch {}
 }
 
-function Wait-WebOsHealth([int]$TargetPort, [int]$PidToWatch, [string]$AuthTok) {
-    $hdrs = if ($AuthTok) { @{ 'X-WB-Token' = $AuthTok } } else { @{} }
+function Wait-WebOsHealth([int]$TargetPort, [int]$PidToWatch) {
     for ($i = 0; $i -lt 36; $i++) {
         Start-Sleep -Milliseconds 250
         if ($PidToWatch -gt 0 -and -not (Get-Process -Id $PidToWatch -ErrorAction SilentlyContinue)) {
@@ -455,22 +457,26 @@ function Wait-WebOsHealth([int]$TargetPort, [int]$PidToWatch, [string]$AuthTok) 
         $listening = Get-NetTCPConnection -LocalPort $TargetPort -State Listen -ErrorAction SilentlyContinue
         if (-not $listening) { continue }
         try {
-            $resp = Invoke-RestMethod -Uri ("http://127.0.0.1:$TargetPort/api/health") -Headers $hdrs -TimeoutSec 2
+            $resp = Invoke-RestMethod -Uri ("http://127.0.0.1:$TargetPort/api/health") -TimeoutSec 2
             if ($resp -and $resp.ok) { return $resp }
         } catch {}
     }
     return $null
 }
 
-function Build-ServerArgs([string]$RootDir, [string]$LogPath, [bool]$WantIgnite, [string]$AuthTok) {
+function Build-ServerArgs([string]$RootDir, [string]$LogPath, [bool]$WantIgnite, [string]$AuthKey, [string]$Origin) {
     $srvPy = Join-Path $RootDir 'server\wb_server.py'
     $src = Get-Content -LiteralPath $srvPy -Raw -ErrorAction SilentlyContinue
     $a = ('"' + $srvPy + '" --host 0.0.0.0 --port ' + $Port + ' --root "' + $RootDir + '"')
     if ($src -match '--log-file') { $a += (' --log-file "' + $LogPath + '"') }
     if ($WantIgnite -and ($src -match '--auto-ignite')) { $a += ' --auto-ignite' }
-    if ($AuthTok) {
-        $safeTok = $AuthTok.Replace('"', '\"')
-        $a += (' --token "' + $safeTok + '"')
+    if ($AuthKey) {
+        $safeKey = $AuthKey.Replace('"', '\"')
+        $a += (' --authorized-key "' + $safeKey + '"')
+    }
+    if ($Origin) {
+        $safeOrigin = $Origin.Replace('"', '\"')
+        $a += (' --origin "' + $safeOrigin + '"')
     }
     return $a
 }
@@ -496,6 +502,7 @@ if (-not $SkipSync) {
         # Pre-flight Python bytecode check BEFORE stopping the running server!
         $pyFiles = @(
             'server\wb_server.py',
+            'server\auth.py',
             'server\wb_keeper.py',
             'server\webos_runtime.py',
             'server\ignition_engine.py',
@@ -513,6 +520,13 @@ if (-not $SkipSync) {
             }
             # Clean __pycache__ inside staging so directory stays tidy
             Get-ChildItem -Path $stageDir -Directory -Filter '__pycache__' -Recurse -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        # Preserve the machine-local encrypted vault across atomic directory replacement.
+        $localVault = Join-Path $appRoot 'config\vault.enc.json'
+        if (Test-Path -LiteralPath $localVault) {
+            $stageVault = Join-Path $stageDir 'config\vault.enc.json'
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $stageVault) | Out-Null
+            Copy-Item -LiteralPath $localVault -Destination $stageVault -Force
         }
         Write-Output ('[2/4] Staged & verified ' + $filesToSync.Count + ' files in ' + $syncSec + 's (' + $usedBase + ')')
 
@@ -567,10 +581,10 @@ if ($IgnitionProfileB64 -and $IgnitionProfileB64.Trim()) {
     }
 }
 
-$argStr = Build-ServerArgs -RootDir $appRoot -LogPath $logFile -WantIgnite ([bool]$AutoIgnite) -AuthTok $Token
+$argStr = Build-ServerArgs -RootDir $appRoot -LogPath $logFile -WantIgnite ([bool]$AutoIgnite) -AuthKey $AuthorizedKey -Origin $AllowedOrigin
 
 # Best-effort allow inbound TCP on $Port and $KeeperPort in Windows Firewall
-foreach ($fwPort in @($Port, $KeeperPort)) {
+foreach ($fwPort in @($Port)) {
     if ($fwPort -le 0) { continue }
     try {
         $ruleName = "WebBridge-Agent-$fwPort"
@@ -583,7 +597,7 @@ foreach ($fwPort in @($Port, $KeeperPort)) {
 $launched = Start-DetachedDaemon -ExePath $py -ArgString $argStr -WorkDir $appRoot
 Write-Output ('[3/4] Spawned PID=' + $launched.Pid + ' via ' + $launched.Method)
 
-$resp = Wait-WebOsHealth -TargetPort $Port -PidToWatch $launched.Pid -AuthTok $Token
+$resp = Wait-WebOsHealth -TargetPort $Port -PidToWatch $launched.Pid
 
 if (-not $resp) {
     $logTail = if (Test-Path -LiteralPath $logFile) { Get-Content -LiteralPath $logFile -Raw -ErrorAction SilentlyContinue } else { '(no server.log created)' }
@@ -594,9 +608,9 @@ if (-not $resp) {
         if (Test-Path -LiteralPath $brokenDir) { Remove-Item -LiteralPath $brokenDir -Recurse -Force -ErrorAction SilentlyContinue }
         if (Test-Path -LiteralPath $appRoot) { Move-Item -LiteralPath $appRoot -Destination $brokenDir -Force -ErrorAction SilentlyContinue }
         Move-Item -LiteralPath $prevDir -Destination $appRoot -Force
-        $rbArgs = Build-ServerArgs -RootDir $appRoot -LogPath $logFile -WantIgnite $false -AuthTok $Token
+        $rbArgs = Build-ServerArgs -RootDir $appRoot -LogPath $logFile -WantIgnite $false -AuthKey $AuthorizedKey -Origin $AllowedOrigin
         $rbLaunched = Start-DetachedDaemon -ExePath $py -ArgString $rbArgs -WorkDir $appRoot
-        $rbResp = Wait-WebOsHealth -TargetPort $Port -PidToWatch $rbLaunched.Pid -AuthTok $Token
+        $rbResp = Wait-WebOsHealth -TargetPort $Port -PidToWatch $rbLaunched.Pid
         if ($rbResp) {
             throw ('New version failed health check and was AUTOMATICALLY ROLLED BACK to v' + $rbResp.version + ' (PID=' + $rbResp.pid + '). Failure log: ' + $logTail)
         }
@@ -620,11 +634,7 @@ if (-not $NoKeeper -and $KeeperPort -gt 0 -and $KeeperPort -ne $Port) {
         $kListen = Get-NetTCPConnection -LocalPort $KeeperPort -State Listen -ErrorAction SilentlyContinue
         if (-not $kListen) {
             $kLog = Join-Path $keeperDir 'keeper.log'
-            $kArgs = ('"' + $dstKeeper + '" --host 0.0.0.0 --port ' + $KeeperPort + ' --webos-port ' + $Port + ' --app-root "' + $appRoot + '" --base-url "' + $BaseUrl + '" --log-file "' + $kLog + '"')
-            if ($Token) {
-                $safeTok = $Token.Replace('"', '\"')
-                $kArgs += (' --token "' + $safeTok + '"')
-            }
+            $kArgs = ('"' + $dstKeeper + '" --host 127.0.0.1 --port ' + $KeeperPort + ' --webos-port ' + $Port + ' --app-root "' + $appRoot + '" --base-url "' + $BaseUrl + '" --log-file "' + $kLog + '"')
             $kLaunched = Start-DetachedDaemon -ExePath $py -ArgString $kArgs -WorkDir $keeperDir
             Write-Output ('Keeper  : http://127.0.0.1:' + $KeeperPort + '/ (PID=' + $kLaunched.Pid + ')')
         } else {
