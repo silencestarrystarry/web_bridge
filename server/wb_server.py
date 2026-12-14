@@ -43,7 +43,12 @@ import uuid
 import zipfile
 from pathlib import Path
 
-SERVER_VERSION = "4.4.0"
+try:
+    from auth import SignedRequestAuth
+except ImportError:
+    from server.auth import SignedRequestAuth
+
+SERVER_VERSION = "5.0.0"
 STARTED_AT = time.time()
 LISTEN_PORT = 18999
 KEEPER_PORT = 18998
@@ -74,7 +79,8 @@ SYSTEM_APPS_CACHE = {"ts": 0.0, "data": None}
 SYSTEM_APPS_LOCK = threading.Lock()
 
 # Optional bearer token (disabled by default for local loopback/emulator frictionless use)
-AUTH_TOKEN = ""
+AUTH_MANAGER = None
+MAX_API_BODY_BYTES = 128 * 1024 * 1024
 STATIC_ROOT = Path(__file__).resolve().parent.parent
 
 # Stage 2/3 WebOS Runtime managers (initialized in init_webos_runtime)
@@ -1487,7 +1493,7 @@ def resolve_latest_remote_base(preferred_base: str = "") -> str:
     return "https://ghfast.top/https://raw.githubusercontent.com/silencestarrystarry/web_bridge/main/"
 
 
-def trigger_self_upgrade(listen_port: int, base_url: str = "", token: str = "") -> dict:
+def trigger_self_upgrade(listen_port: int, base_url: str = "") -> dict:
     """Self-update wb_server.py + static UI directly over :18999 without needing 59997."""
     clean_base = resolve_latest_remote_base(base_url)
 
@@ -1511,8 +1517,6 @@ def trigger_self_upgrade(listen_port: int, base_url: str = "", token: str = "") 
 
     is_git_repo = (STATIC_ROOT / ".git").exists()
     app_root = str(STATIC_ROOT)
-    eff_token = token if token != "" else AUTH_TOKEN
-
     def _ps_quote(v: str) -> str:
         return "'" + str(v).replace("'", "''") + "'"
 
@@ -1520,8 +1524,6 @@ def trigger_self_upgrade(listen_port: int, base_url: str = "", token: str = "") 
         f"-NoProfile -ExecutionPolicy Bypass -File {_ps_quote(str(tmp_starter))} "
         f"-Port {int(listen_port)} -BaseUrl {_ps_quote(clean_base)} -AppRoot {_ps_quote(app_root)}"
     )
-    if eff_token:
-        invoke_args += f" -Token {_ps_quote(eff_token)}"
     if is_git_repo:
         invoke_args += " -SkipSync"
 
@@ -1828,26 +1830,36 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
             pass
 
     def _send_cors_headers(self):
-        self.send_header("Access-Control-Allow-Origin", "*")
+        origin = self.headers.get("Origin") or ""
+        host = self.headers.get("Host") or ""
+        if AUTH_MANAGER and origin and AUTH_MANAGER.is_origin_allowed(origin, host):
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-WB-Token")
+        self.send_header(
+            "Access-Control-Allow-Headers",
+            "Content-Type, X-WB-Key-Id, X-WB-Timestamp, X-WB-Nonce, "
+            "X-WB-Content-SHA256, X-WB-Signature, X-WB-Origin"
+        )
         self.send_header("Access-Control-Allow-Private-Network", "true")
+        self.send_header("Access-Control-Max-Age", "600")
         self.send_header("Cache-Control", "no-store")
 
-    def _check_auth(self) -> bool:
-        if not AUTH_TOKEN:
-            return True
-        provided = self.headers.get("X-WB-Token") or ""
-        if not provided:
-            auth = self.headers.get("Authorization") or ""
-            if auth.lower().startswith("bearer "):
-                provided = auth[7:].strip()
-        if not provided:
-            qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
-            provided = (qs.get("token") or [""])[0]
-        if provided != AUTH_TOKEN:
-            self._send_json(401, {"ok": False, "error": "Unauthorized: invalid or missing X-WB-Token"})
+    def _check_auth(self, body: bytes = b"") -> bool:
+        if AUTH_MANAGER is None:
+            self._send_json(503, {"ok": False, "error": "Ed25519 authentication is not initialized"})
             return False
+        key, error = AUTH_MANAGER.verify_request(
+            self.command,
+            self.path,
+            self.headers,
+            body or b"",
+            self.headers.get("Host") or "",
+        )
+        if not key:
+            self._send_json(401, {"ok": False, "error": "Unauthorized", "detail": error})
+            return False
+        self._wb_auth_key = key
         return True
 
     def _send_json(self, status: int, payload: dict):
@@ -1860,13 +1872,25 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _read_json_body(self) -> dict:
-        length = int(self.headers.get("Content-Length") or "0")
-        raw = self.rfile.read(length) if length > 0 else b"{}"
+        raw = getattr(self, "_wb_body", None)
+        if raw is None:
+            length = int(self.headers.get("Content-Length") or "0")
+            if length > MAX_API_BODY_BYTES:
+                raise ValueError("request body too large")
+            raw = self.rfile.read(length) if length > 0 else b"{}"
         if not raw.strip():
             return {}
         return json.loads(raw.decode("utf-8"))
 
     def do_OPTIONS(self):
+        origin = self.headers.get("Origin") or ""
+        host = self.headers.get("Host") or ""
+        if origin and (AUTH_MANAGER is None or not AUTH_MANAGER.is_origin_allowed(origin, host)):
+            self.send_response(403)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         self.send_response(204)
         self._send_cors_headers()
         self.send_header("Content-Length", "0")
@@ -1878,7 +1902,8 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
         qs = urllib.parse.parse_qs(parsed.query)
 
         if path.startswith("/api/"):
-            if not self._check_auth():
+            # Health is intentionally public and contains no host/user/path details.
+            if path != "/api/health" and not self._check_auth(b""):
                 return
             try:
                 self._handle_api_get(path, qs)
@@ -1886,7 +1911,6 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(500, {"ok": False, "error": str(exc)})
             return
 
-        # Serve static frontend files from STATIC_ROOT (enables same-origin http://10.0.2.2:18999/ on MuMu!)
         self._serve_static(path)
 
     def do_POST(self):
@@ -1895,7 +1919,16 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
         qs = urllib.parse.parse_qs(parsed.query)
 
         if path.startswith("/api/"):
-            if not self._check_auth():
+            try:
+                length = int(self.headers.get("Content-Length") or "0")
+            except ValueError:
+                self._send_json(400, {"ok": False, "error": "invalid Content-Length"})
+                return
+            if length < 0 or length > MAX_API_BODY_BYTES:
+                self._send_json(413, {"ok": False, "error": "request body too large"})
+                return
+            self._wb_body = self.rfile.read(length) if length else b""
+            if not self._check_auth(self._wb_body):
                 return
             try:
                 self._handle_api_post(path, qs)
@@ -1903,13 +1936,13 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(500, {"ok": False, "error": str(exc)})
             return
 
-        # Backward-compatible drop-in support for /v1/taskmanager/exec if anything calls it directly
+        # TaskManager remains a separate bootstrap/legacy service on its own port.
+        # Never expose an unauthenticated command-execution compatibility route here.
         if path == "/v1/taskmanager/exec":
-            length = int(self.headers.get("Content-Length") or "0")
-            cmd_text = self.rfile.read(length).decode("utf-8", errors="replace")
-            shell = (qs.get("shell") or ["ps"])[0]
-            res = self._run_command_sync(cmd_text, shell=shell, cwd="", timeout_sec=180)
-            self._send_json(200, {"body": res["output"], "ret": {"exit_code": res["exitCode"]}})
+            self._send_json(410, {
+                "ok": False,
+                "error": "This endpoint is retired on Web Bridge Agent; use the separate TaskManager bootstrap service."
+            })
             return
 
         self._send_json(404, {"ok": False, "error": f"Unknown POST route: {path}"})
@@ -1956,9 +1989,7 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
 
     def _handle_api_get(self, path: str, qs: dict):
         if path == "/api/health":
-            home = get_sandbox_user_home()
-            ign_snap = IGNITION_MANAGER.get_snapshot() if IGNITION_MANAGER else None
-            caps = ["fs", "terminal", "processes", "apps", "apps-system", "deploy", "clipboard", "tailscale", "upgrade", "vault-sync"]
+            caps = ["fs", "terminal", "processes", "apps", "deploy", "clipboard", "tailscale", "upgrade"]
             if STATE_STORE:
                 caps.append("state")
             if JOB_MANAGER:
@@ -1972,14 +2003,22 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, {
                 "ok": True,
                 "version": SERVER_VERSION,
+                "auth": "ed25519-v1",
                 "webos": bool(WEBOS_RUNTIME_MOD),
-                "keeperPort": KEEPER_PORT,
                 "capabilities": caps,
-                "ignition": {
-                    "status": ign_snap["status"],
-                    "running": ign_snap["running"],
-                    "progressPct": ign_snap["progressPct"],
-                } if ign_snap else None,
+                "uptimeSec": int(time.time() - STARTED_AT),
+                "hasStaticUi": (STATIC_ROOT / "index.html").is_file(),
+            })
+            return
+
+        if path == "/api/auth/keys":
+            self._send_json(200, {"ok": True, "keys": AUTH_MANAGER.list_keys()})
+            return
+
+        if path == "/api/system/info":
+            home = get_sandbox_user_home()
+            self._send_json(200, {
+                "ok": True,
                 "hostname": platform.node(),
                 "username": os.environ.get("USERNAME") or os.environ.get("USER") or "",
                 "home": str(home),
@@ -1988,8 +2027,6 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
                 "isAdmin": is_admin(),
                 "pythonVersion": platform.python_version(),
                 "pid": os.getpid(),
-                "uptimeSec": int(time.time() - STARTED_AT),
-                "hasStaticUi": (STATIC_ROOT / "index.html").is_file(),
                 "drives": list_windows_drives(),
                 "bookmarks": get_quick_bookmarks(),
             })
@@ -2505,6 +2542,34 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
                 ACTIVE_TASKS.pop(task_id, None)
 
     def _handle_api_post(self, path: str, qs: dict):
+        if path == "/api/auth/keys":
+            if not getattr(self, "_wb_auth_key", {}).get("role") == "admin":
+                self._send_json(403, {"ok": False, "error": "Administrator key required"})
+                return
+            body = self._read_json_body()
+            try:
+                record = AUTH_MANAGER.add_key(
+                    str(body.get("publicKey") or ""),
+                    label=str(body.get("label") or "Browser device"),
+                    role="user",
+                )
+                self._send_json(200, {"ok": True, "key": record})
+            except ValueError as exc:
+                self._send_json(400, {"ok": False, "error": str(exc)})
+            return
+
+        if path == "/api/auth/keys/revoke":
+            if not getattr(self, "_wb_auth_key", {}).get("role") == "admin":
+                self._send_json(403, {"ok": False, "error": "Administrator key required"})
+                return
+            body = self._read_json_body()
+            try:
+                revoked = AUTH_MANAGER.revoke_key(str(body.get("keyId") or ""))
+                self._send_json(200, {"ok": True, "revoked": revoked})
+            except ValueError as exc:
+                self._send_json(409, {"ok": False, "error": str(exc)})
+            return
+
         if path == "/api/exec/stream":
             body = self._read_json_body()
             self._handle_exec_stream(body)
@@ -2521,7 +2586,6 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
             res = trigger_self_upgrade(
                 listen_port=int(body.get("port") or self.server.server_port),
                 base_url=str(body.get("baseUrl") or ""),
-                token=str(body.get("token") if body.get("token") is not None else AUTH_TOKEN),
             )
             self._send_json(200, res)
             return
@@ -2829,12 +2893,14 @@ def configure_detached_stdio(log_file: str = ""):
 
 
 def main():
-    global AUTH_TOKEN, STATIC_ROOT, LISTEN_PORT
+    global AUTH_MANAGER, STATIC_ROOT, LISTEN_PORT
     parser = argparse.ArgumentParser(description="Web Bridge v4 Standalone Local WebOS Server")
     parser.add_argument("--host", default="0.0.0.0", help="Bind address (default: 0.0.0.0)")
     parser.add_argument("--port", type=int, default=18999, help="Listen port (default: 18999)")
     parser.add_argument("--root", default="", help="Static frontend directory containing index.html")
-    parser.add_argument("--token", default="", help="Optional API token (header X-WB-Token)")
+    parser.add_argument("--authorized-key", action="append", default=[], help="Base64url Ed25519 public key authorized to sign API requests")
+    parser.add_argument("--authorized-keys-file", default="", help="Path to persistent authorized-key store")
+    parser.add_argument("--origin", action="append", default=[], help="Allowed frontend origin (may be repeated)")
     parser.add_argument("--log-file", default="", help="Write server logs to file (recommended for detached start)")
     parser.add_argument("--auto-ignite", action="store_true", help="Automatically trigger Multi-Stage Ignition Pipeline on startup")
     parser.add_argument("--ignition-file", default="", help="Optional JSON file containing ignition config & deployProfile")
@@ -2842,8 +2908,11 @@ def main():
 
     configure_detached_stdio(args.log_file)
 
-    AUTH_TOKEN = args.token.strip()
     LISTEN_PORT = int(args.port)
+    key_file = Path(args.authorized_keys_file).expanduser() if args.authorized_keys_file else Path(get_sandbox_user_home()) / ".web-bridge" / "authorized_keys.json"
+    AUTH_MANAGER = SignedRequestAuth(key_file, args.authorized_key, args.origin)
+    if not AUTH_MANAGER.has_keys():
+        parser.error("No authorized Ed25519 public key configured. Use --authorized-key or provision a key first.")
     if args.root:
         STATIC_ROOT = Path(args.root).resolve()
 
