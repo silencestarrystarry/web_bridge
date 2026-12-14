@@ -49,8 +49,8 @@ try {
 
 # Download the standalone server. Prefer branch URLs on the China-friendly mirror;
 # use immutable commit URLs on the official CDN / GitHub as fallbacks.
-$asset = 'dist/wb_server.py'
-$assetRef = 'b94b4e4115488eeb1a920a31386b1af1ac4908fd'
+$asset = 'dist/wb_server-20261214.py'
+$assetRef = '073c307e47da403ad84ed1cdfb474960f56ed462'
 $branch = 'workstation-rebuild'
 $urls = @(
     ($BaseUrl.TrimEnd('/') + '/' + $asset),
