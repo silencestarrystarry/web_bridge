@@ -513,7 +513,7 @@ async function bootstrapApp() {
     });
   }
 
-  async function upgradeOwnServer({ port, token } = {}) {
+  async function upgradeOwnServer({ port } = {}) {
     const s = store.getState();
     // Prefer out-of-band :18998 Keeper atomic staging upgrade + auto-rollback when available!
     if (keeperState && keeperState.online) {
@@ -526,13 +526,11 @@ async function bootstrapApp() {
     }
     const oldPid = s.agentHealth.info && s.agentHealth.info.pid;
     const targetPort = port || (Number(new URL(s.agentBaseUrl).port) || 18999);
-    const nextToken = token !== undefined ? token : s.agentToken;
     showToast("⏳ 正在通过 :18999 拉取最新版并重启服务端（约 6~12 秒）...", 12000);
     try {
-      await upgradeAgentServer(s.agentBaseUrl, s.agentToken, {
+      await upgradeAgentServer(s.agentBaseUrl, "", {
         repoBaseUrl: runtime.baseRoot,
-        port: targetPort,
-        nextToken
+        port: targetPort
       });
     } catch (err) {
       showToast("自更新接口调用失败（若当前为旧版 v3.0.0 服务端，请先用 59997 更新一次，之后即可永久走 :18999 自更新）: " + err.message, 6000);
@@ -543,7 +541,7 @@ async function bootstrapApp() {
     const started = Date.now();
     while (Date.now() - started < 35000) {
       await new Promise((r) => setTimeout(r, 900));
-      const h = await checkAgentHealth(s.agentBaseUrl, nextToken, 1800);
+      const h = await checkAgentHealth(s.agentBaseUrl, "", 1800);
       if (h.online && h.info && h.info.pid !== oldPid) {
         showToast(`🎉 服务端已升级至 v${h.info.version} (PID ${h.info.pid})，正在刷新页面...`, 2500);
         setTimeout(() => location.reload(), 600);
@@ -674,9 +672,8 @@ async function bootstrapApp() {
         return;
       }
       if (webosView && store.getState().activeNav === "webos") webosView.render();
-      const curTok = store.getState().agentToken;
       for (const u of candidates) {
-        const h = await checkAgentHealth(u, curTok, 1400);
+        const h = await checkAgentHealth(u, "", 1400);
         if (h.online) {
           stopAutoWatch();
           const patch = {
@@ -705,18 +702,25 @@ async function bootstrapApp() {
     tick();
   }
 
-  function bootstrapViaTm({ tmBaseUrl, port = 18999, token = "", autoIgnite = false }) {
+  function bootstrapViaTm({ tmBaseUrl, port = 18999, authorizedKey = "", allowedOrigin = "", autoIgnite = false }) {
+    if (!authorizedKey) {
+      showToast("浏览器设备密钥尚未生成，无法创建安全部署命令");
+      return;
+    }
     const cmd = autoIgnite
       ? buildMiniIgnitionCommand({
           baseRoot: runtime.baseRoot,
           port,
-          token,
+          authorizedKey,
+          allowedOrigin,
           autoIgnite: false
         })
       : buildBootstrapCommand({
           baseRoot: runtime.baseRoot,
           port,
-          token
+          authorizedKey,
+          allowedOrigin,
+          autoIgnite: false
         });
     const runPromise = runCommand({
       title: autoIgnite ? `🚀 多级火箭 Stage 1 点火 (:${port})` : `通过 59997 启动自有服务端 (:${port})`,
@@ -769,7 +773,7 @@ async function bootstrapApp() {
     });
   }
 
-  function oneClickIgnite({ tmBaseUrl, port = 18999, token = "" } = {}) {
+  function oneClickIgnite({ tmBaseUrl, port = 18999, authorizedKey = "", allowedOrigin = "" } = {}) {
     const s = store.getState();
     if (s.agentHealth && s.agentHealth.online && webosView) {
       store.setState({ activeNav: "webos" });
@@ -779,7 +783,8 @@ async function bootstrapApp() {
     bootstrapViaTm({
       tmBaseUrl: tmBaseUrl || s.tmBaseUrl,
       port,
-      token: token !== undefined ? token : s.agentToken,
+      authorizedKey,
+      allowedOrigin,
       autoIgnite: true
     });
   }
