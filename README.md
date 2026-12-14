@@ -1,64 +1,108 @@
 # Web Bridge · Workstation Rebuild
 
-A lightweight browser workstation for restricted Windows / cloud-desktop environments. The browser provides the desktop UI; a small local agent provides filesystem, process, app-launch and terminal capabilities. The native agent is the normal backend. TaskManager (59997) is retained only as an optional bootstrap and legacy console.
+A lightweight browser workstation for restricted Windows / cloud-desktop environments. The browser provides the desktop UI; a small local Python agent provides filesystem, process, app-launch and terminal capabilities. The native agent is the normal backend. TaskManager (59997) is retained only as an optional deployment console and legacy compatibility path.
 
-This branch is a clean rebuild track. It does not replace main or the Gemini implementation in silencestarry1-svg/web-bridge.
+This branch replaces the previous post-start token / pairing design with deployment-time public-key authorization.
 
 ## Design goals
 
-- **Independent runtime:** daily actions use the Web Bridge agent API, not the old taskmanager exec endpoint.
-- **Short bootstrap:** one bundled Python file is downloaded, not a 25-file asset tree. The launcher starts the daemon and returns; it does not wait on serve_forever or run a long synchronous health loop.
+- **Independent runtime:** normal file, process and command operations use the Web Bridge agent API, not the old TaskManager exec endpoint.
+- **Short bootstrap:** one bundled Python file is downloaded and launched as a detached process.
 - **Persistent terminal:** selectable command templates sit beside a terminal dock on desktop; narrow screens can switch between workspace and terminal.
 - **Explorer-free desktop:** browse, create, rename, edit, upload and download files in the browser; launch programs and inspect processes through the agent.
-- **Same-origin MuMu path:** open the server URL inside MuMu (http://10.0.2.2:18999/) so UI and API share one origin. Do not load the app over HTTPS and call a private HTTP endpoint from a cross-origin iframe.
+- **Same-origin MuMu path:** open the agent URL inside MuMu at http://10.0.2.2:18999/ so UI and API share one origin.
 - **Python standard library only:** Python 3.7+; no pip install.
+
+## Public-key authentication
+
+The browser generates a P-256 ECDSA key pair. The public key is encoded in OpenSSH authorized_keys format:
+
+~~~text
+ecdsa-sha2-nistp256 BASE64_PUBLIC_KEY
+~~~
+
+The private key stays in that browser's local storage. The public key is included in the generated deployment command and passed to the server as one or more --authorized-key arguments. The server does not need a password, shared token, challenge round-trip, or manual token entry.
+
+Every protected API request is signed by the browser private key. The signed canonical message includes:
+
+- protocol version and public-key fingerprint
+- HTTP method and exact request path, including query string
+- millisecond timestamp
+- random 128-bit nonce
+- SHA-256 hash of the exact request body
+
+The server verifies the ECDSA P-256 signature, enforces a 30-second timestamp window, and rejects reused nonces. Nonces are tracked per public key. Public keys can be listed, added, renamed and revoked through signed API calls; changes are persisted in the authorized_keys file.
+
+### Browser key handoff
+
+When the deployment page is hosted on a different origin from the local agent, browser local storage is origin-scoped. The page therefore offers a connection link with the private key in the URL fragment. The fragment is not included in the HTTP request. The local page imports the key, stores it under its own origin, and immediately removes the fragment from the address bar.
+
+Treat this connection link as a credential. Do not share it with anyone unless you intend to grant them that browser identity. For another device, generate a separate key on that device, copy only its public key into the authorization list, and use that device's own connection link.
+
+### Important distinction
+
+The deployment command contains public keys only; it is not itself an authentication secret. The commands sent to the running backend are what receive per-request ECDSA signatures. If the bootstrap script itself needs publisher authenticity, that is a separate code-signing layer and should use a pinned publisher verification key.
 
 ## Run locally
 
-~~~powershell
-python server\wb_server.py --host 127.0.0.1 --port 18999
-~~~
-
-Open http://127.0.0.1:18999/.
-
-For MuMu or another device that must reach the host, bind to all interfaces **with a token**:
+Generate a key pair in the Web Bridge deployment page, then start the server with the displayed public key:
 
 ~~~powershell
-python server\wb_server.py --host 0.0.0.0 --port 18999 --token YOUR_RANDOM_TOKEN
+python server\wb_server.py --host 127.0.0.1 --port 18999 --authorized-key "ecdsa-sha2-nistp256 BASE64_PUBLIC_KEY"
 ~~~
 
-Then open http://10.0.2.2:18999/ inside MuMu and enter the token in Settings. A non-loopback bind without --token is rejected.
+For MuMu or another device that must reach the host:
+
+~~~powershell
+python server\wb_server.py --host 0.0.0.0 --port 18999 --authorized-key "ecdsa-sha2-nistp256 BASE64_PUBLIC_KEY"
+~~~
+
+Multiple authorized devices use repeated --authorized-key arguments. The server also accepts --authorized-keys-file for a persisted OpenSSH-style key list.
 
 ## TaskManager one-click bootstrap
 
-The bootstrap downloads one generated server bundle, starts it as a detached process and immediately returns PID, URLs, token and log path. The `bootstrap-20261214.ps1` entrypoint is a new path to avoid stale CDN cache entries. CDN branch paths are used on the China-friendly mirror; immutable commit URLs and GitHub Raw are fallback sources. It does not synchronously wait for a long-running server process.
+Open the deployment page, generate the current browser key, add any other device public keys, choose the port and listening range, then copy the generated PowerShell command. The command is editable and includes the selected public keys. Paste it once into the TaskManager PowerShell console.
 
-From the TaskManager PowerShell console, run this compact command:
-
-~~~powershell
-$u='https://testingcf.jsdelivr.net/gh/silencestarrystarry/web_bridge@workstation-rebuild/scripts/bootstrap-20261214.ps1';$f=Join-Path $env:TEMP 'wb-bootstrap.ps1';iwr $u -OutFile $f -UseBasicParsing -TimeoutSec 20;& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $f
-~~~
+The generated command downloads scripts/bootstrap-pubkey.ps1, which downloads the standalone server bundle, writes the authorized public keys, and starts the agent outside the TaskManager request process where WMI is available. The bootstrap returns promptly and does not wait on the long-running server loop.
 
 The output includes:
 
-- WB_URL_PC — http://127.0.0.1:18999/
-- WB_URL_MUMU — http://10.0.2.2:18999/
-- WB_TOKEN — required pairing token for the remote bind
-- WB_LOG — server log file
+- WB_URL_PC — local browser URL.
+- WB_URL_MUMU — emulator URL when LAN binding is enabled.
+- WB_AUTH_MODE — ssh-p256-ecdsa-sha256.
+- WB_AUTHORIZED_KEYS — number of public keys loaded.
+- WB_KEYS_FILE — persisted public-key list.
+- WB_LOG — server log file.
 
-Open the matching URL and paste WB_TOKEN into Settings. If the bootstrap command itself is blocked by the browser, paste it into the existing 59997 interaction console. The TaskManager endpoint may still be restricted by CORS / mixed-content rules when called from an HTTPS iframe; the direct local URL avoids that for normal use.
+After startup, copy the browser's connection link from the deployment page and open it. The browser imports its private key automatically; no manual input is required.
+
+The agent refuses to reuse an older token-based server as the new public-key server. Stop the old Web Bridge process manually once before deploying this version.
+
+## Other devices
+
+1. On each device, open the same deployment page and generate a separate device key.
+2. Copy that device's SSH public key.
+3. On an already authorized browser, open Deployment & Authorization and paste the new public key. The running server adds it immediately and persists it.
+4. On the new device, copy its own connection link and open the local agent URL. Its private key is imported into that browser origin.
+5. To revoke a device, use the revoke action in the authorized-device list. The server rejects that key from then on.
+
+The public-key list is also shown in the deployment page. You can copy individual keys, rename devices, edit the generated deployment command, and copy it for a future deployment.
 
 ## Frontend / bundle
 
 - index.html — static entry point for GitHub Pages or local preview.
-- web/app.css, web/app.js — UI source.
-- server/wb_server.py — stdlib backend source.
-- scripts/build.py — embeds the UI into one distributable Python file.
-- dist/wb_server.py — generated single-file deployment artifact.
-- scripts/bootstrap.ps1 — short-running TaskManager-assisted deployment.
-- tests/test_server.py — API, auth, file and async command tests.
+- web/app.css — workstation styles.
+- web/auth.js — P-256 key generation, OpenSSH public-key encoding and browser request signing.
+- web/app.js — workstation UI and deployment / device authorization page.
+- server/wb_server.py — standard-library backend source and ECDSA verifier.
+- scripts/build.py — embeds the UI assets into standalone Python bundles.
+- dist/wb_server.py — generated standalone bundle.
+- dist/wb_server-pubkey.py — generated public-key deployment bundle.
+- scripts/bootstrap-pubkey.ps1 — public-key deployment script.
+- tests/test_server.py — SSH key parsing, ECDSA verification, replay, key management, file and async command tests.
+- tests/test_auth.js — browser P-256 key generation and signature tests.
 
-Build the deployment bundle:
+Build bundles:
 
 ~~~sh
 python scripts/build.py
@@ -68,19 +112,21 @@ Run tests:
 
 ~~~sh
 python -m unittest discover -s tests -v
-python -m py_compile server/wb_server.py dist/wb_server.py
+python -m py_compile server/wb_server.py dist/wb_server.py dist/wb_server-pubkey.py
+node --check web/auth.js
 node --check web/app.js
+node tests/test_auth.js
 ~~~
-
-## Browser preview limitations
-
-The browser panel uses a sandboxed iframe, not a full Chromium browser. Many public websites (including Bing, Google, YouTube and some sign-in pages) send frame restrictions and cannot be rendered inside another page. For those sites, use the explicit **Open in new tab** action; this is a browser security boundary, not a backend connectivity failure. The panel provides an iframe preview for sites that permit embedding.
 
 ## API outline
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| GET | /api/v1/health | Public health / version / capabilities |
+| GET | /api/v1/health | Public health / version / auth mode |
+| GET | /api/v1/auth/keys | List authorized public keys |
+| POST | /api/v1/auth/keys/add | Add a device public key |
+| POST | /api/v1/auth/keys/rename | Rename a device |
+| POST | /api/v1/auth/keys/remove | Revoke a device |
 | GET | /api/v1/system | Host information |
 | GET | /api/v1/fs/roots | Drives and bookmarks |
 | GET | /api/v1/fs/list?path=... | Directory listing |
@@ -89,9 +135,9 @@ The browser panel uses a sandboxed iframe, not a full Chromium browser. Many pub
 | POST | /api/v1/fs/write | Atomic text write |
 | POST | /api/v1/fs/mkdir | Create directory |
 | POST | /api/v1/fs/rename | Rename / move |
-| POST | /api/v1/fs/delete | Delete file or empty directory |
-| POST | /api/v1/fs/upload | Upload (20 MB limit) |
-| POST | /api/v1/commands | Start command asynchronously; returns task ID immediately |
+| POST | /api/v1/fs/delete | Delete file or directory |
+| POST | /api/v1/fs/upload | Upload |
+| POST | /api/v1/commands | Start command asynchronously |
 | GET | /api/v1/tasks/{id}?after=0 | Read output chunks and task status |
 | POST | /api/v1/tasks/{id}/cancel | Stop task |
 | GET | /api/v1/apps | Known and Scoop app discovery |
@@ -99,9 +145,13 @@ The browser panel uses a sandboxed iframe, not a full Chromium browser. Many pub
 | GET | /api/v1/processes | Process list |
 | POST | /api/v1/processes/kill | Terminate process |
 
-## Security
+## Security limitations
 
-The agent can execute commands and manipulate files with the permissions of the account that starts it. Keep it on loopback unless remote access is required. Remote binding requires a token; do not expose the port to the public internet. The TaskManager compatibility console is a separate, legacy high-privilege path and should only be used on a trusted local host. Browser CORS policy is not authentication.
+The agent can execute commands and manipulate files with the permissions of the account that starts it. Keep it on loopback unless MuMu / another device must connect. Do not expose the port to the public internet.
+
+ECDSA signatures authenticate requests and prevent modification. The timestamp and nonce checks reject a captured request when it is replayed after its first accepted use. However, HTTP does not encrypt request or response contents and cannot fully prevent an active on-path attacker from racing a captured request or modifying traffic. Use a trusted local network, host firewall, VPN / SSH tunnel, or HTTPS before exposing the agent to an untrusted network. CORS is not authentication.
+
+The TaskManager compatibility console is a separate, legacy high-privilege path and should only be used on a trusted local host.
 
 ## GitHub Pages static shell
 
@@ -112,8 +162,8 @@ The static front-end is mirrored on the gh-pages branch. To activate the Pages U
 3. Select branch gh-pages and folder /(root), then Save.
 4. The expected URL is https://silencestarrystarry.github.io/web_bridge/.
 
-The connected GitHub App can push the branch but cannot create or enable a Pages site through repository settings. The static Pages page is a launcher / preview; for filesystem and terminal access, start the native agent and open its same-origin URL (127.0.0.1 or 10.0.2.2). This avoids cross-origin HTTPS-to-private-HTTP browser restrictions.
+The connected GitHub App can push the branch but cannot create or enable a Pages site through repository settings. The static Pages page can generate keys and deployment commands. After the agent starts, use its same-origin connection URL (127.0.0.1 or 10.0.2.2) for API operations.
 
 ## Current scope
 
-This rebuild establishes the new layout, API contract, detached bootstrap path, file editor, app launcher and asynchronous terminal. It is a development branch and must pass the included tests and real Windows / MuMu smoke tests before being treated as a production replacement.
+This is a development branch. The public-key protocol, generated bundle and browser UI must pass CI and real Windows / MuMu smoke tests before the branch is treated as a production replacement.

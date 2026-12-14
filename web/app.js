@@ -2,32 +2,79 @@
   "use strict";
   var $ = function (selector, root) { return (root || document).querySelector(selector); };
   var app = $("#app");
-  var hasPairLink = /^#pair=(pc|mumu)\.[0-9a-f]{64}$/i.test(location.hash);
-  var initialBaseUrl = (hasPairLink && location.protocol === "http:" && location.port)
-    ? location.origin
-    : (localStorage.getItem("wb.baseUrl") || ((location.port && location.protocol === "http:") ? location.origin : "http://127.0.0.1:18999"));
-  function sessionStorageKey(baseUrl) { return "wb.auth.v1:" + baseUrl; }
-  function loadAuthSession(baseUrl) {
+  var initialBaseUrl = localStorage.getItem("wb.baseUrl") ||
+    ((location.port && location.protocol === "http:") ? location.origin : "http://127.0.0.1:18999");
+  function loadDeviceKeys() {
     try {
-      var raw = sessionStorage.getItem(sessionStorageKey(baseUrl));
-      if (!raw) return null;
-      var value = JSON.parse(raw);
-      if (!value || !value.sessionId || !value.secret || value.expiresAtMs <= Date.now() + (value.clockOffsetMs || 0)) {
-        sessionStorage.removeItem(sessionStorageKey(baseUrl));
-        return null;
-      }
-      return value;
-    } catch (_) { return null; }
+      var items = JSON.parse(localStorage.getItem("wb.deviceKeys.v2") || "[]");
+      return Array.isArray(items) ? items.filter(function (item) {
+        return item && /^[0-9a-f]{24}$/.test(item.id || "") && item.publicKey;
+      }) : [];
+    } catch (_) { return []; }
+  }
+  function saveDeviceKeys() { localStorage.setItem("wb.deviceKeys.v2", JSON.stringify(state.deviceKeys)); }
+  function activeDeviceKey() {
+    return state.deviceKeys.find(function (item) { return item.id === state.activeKeyId && item.privateKey; }) ||
+      state.deviceKeys.find(function (item) { return !!item.privateKey; }) || null;
+  }
+  function selectDeviceKey(keyId) {
+    state.activeKeyId = keyId;
+    localStorage.setItem("wb.activeKeyId", keyId);
+  }
+  function consumePrivateKeyFragment() {
+    var match = /^#wb-key=([A-Za-z0-9_-]{43})$/.exec(location.hash);
+    if (!match) return false;
+    try { history.replaceState(null, "", location.pathname + location.search); } catch (_) {}
+    var privateKey = match[1], publicKey = WBAuth.publicFromPrivate(privateKey);
+    var parsed = WBAuth.parsePublicKey(publicKey);
+    var existing = state.deviceKeys.find(function (item) { return item.id === parsed.id; });
+    if (existing) {
+      existing.privateKey = privateKey;
+      if (!existing.label) existing.label = "导入的浏览器";
+    } else {
+      state.deviceKeys.push({
+        id:parsed.id, label:"导入的浏览器", publicKey:parsed.publicKey,
+        privateKey:privateKey, fingerprint:parsed.fingerprint, createdAt:Date.now()
+      });
+    }
+    saveDeviceKeys();
+    selectDeviceKey(parsed.id);
+    toast("浏览器私钥已导入本地存储；URL 片段已清除");
+    return true;
   }
   var state = {
-    baseUrl: initialBaseUrl,
-    authSession: loadAuthSession(initialBaseUrl),
+    baseUrl: initialBaseUrl, deviceKeys: loadDeviceKeys(),
+    activeKeyId: localStorage.getItem("wb.activeKeyId") || "",
+    serverClockOffsetMs: 0, serverKeys: null,
     tmBaseUrl: localStorage.getItem("wb.tmBaseUrl") || "http://127.0.0.1:59997",
     shell: "ps", cwd: "", active: "commands", selected: "identity", category: "全部",
     search: "", taskId: "", taskSeq: 0, taskRunning: false, taskPoll: false,
-    filePath: "", system: null, health: null, apps: null, processMode: false
+    filePath: "", system: null, health: null, apps: null, processMode: false,
+    deployCommand: "", deployBaseUrl: "http://127.0.0.1:18999", editingKeyId: ""
   };
   try { localStorage.removeItem("wb.token"); } catch (_) {}
+  function copyText(value, label) {
+    var text = String(value || "");
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () {
+        toast((label || "内容") + "已复制");
+      }).catch(function () { window.prompt("复制以下内容", text); });
+    } else window.prompt("复制以下内容", text);
+  }
+  function makeDeviceKey(label) {
+    var pair = WBAuth.generateKeyPair();
+    var item = {
+      id:pair.keyId, label:String(label || "此浏览器").slice(0,48),
+      publicKey:pair.publicKey, privateKey:pair.privateKey,
+      fingerprint:pair.fingerprint, createdAt:Date.now()
+    };
+    var oldIndex = state.deviceKeys.findIndex(function (entry) { return entry.id === item.id; });
+    if (oldIndex >= 0) state.deviceKeys[oldIndex] = item;
+    else state.deviceKeys.push(item);
+    saveDeviceKeys();
+    selectDeviceKey(item.id);
+    return item;
+  }
   var templates = [
     {id:"identity",category:"基础",icon:"◉",name:"身份与主机",desc:"确认当前执行用户、主机名与 PowerShell 版本",shell:"ps",params:[],command:"whoami; hostname; $PSVersionTable.PSVersion.ToString()"},
     {id:"sysinfo",category:"系统",icon:"▦",name:"系统概况",desc:"操作系统版本、架构、内存与启动时间",shell:"ps",params:[],command:"Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,OSArchitecture,TotalVisibleMemorySize,LastBootUpTime | Format-List"},
@@ -48,20 +95,6 @@
     document.body.appendChild(node); setTimeout(function () { node.remove(); }, 2600);
   }
   function url(path) { return state.baseUrl.replace(/\/+$/, "") + path; }
-  function persistAuthSession() {
-    try {
-      if (state.authSession) sessionStorage.setItem(sessionStorageKey(state.baseUrl), JSON.stringify(state.authSession));
-      else sessionStorage.removeItem(sessionStorageKey(state.baseUrl));
-    } catch (_) {}
-  }
-  function clearAuthSession() {
-    state.authSession = null;
-    persistAuthSession();
-  }
-  function isPublicAuthRoute(path, method) {
-    return (method === "GET" && (path === "/api/v1/health" || path === "/api/v1/auth/challenge")) ||
-      (method === "POST" && path === "/api/v1/auth/pair");
-  }
   async function signedFetch(path, options) {
     options = Object.assign({}, options || {});
     var method = String(options.method || "GET").toUpperCase();
@@ -72,20 +105,18 @@
       options.body = bodyText;
       if (!headers["Content-Type"]) headers["Content-Type"] = "application/json";
     }
-    if (!isPublicAuthRoute(path, method)) {
-      var session = state.authSession;
-      if (!session || session.expiresAtMs <= Date.now() + (session.clockOffsetMs || 0)) {
-        clearAuthSession();
-        throw new Error("浏览器会话已失效，请重新打开部署输出的一次性配对链接");
-      }
-      var timestamp = String(Math.floor(Date.now() + (session.clockOffsetMs || 0)));
+    if (!(method === "GET" && path === "/api/v1/health")) {
+      var key = activeDeviceKey();
+      if (!key) throw new Error("当前浏览器没有私钥，请先在「部署与授权」生成或导入设备密钥");
+      var timestamp = String(Math.floor(Date.now() + state.serverClockOffsetMs));
       var nonce = WBAuth.randomHex(16);
       var bodyHash = WBAuth.sha256Hex(bodyText);
-      var canonical = method + "\n" + path + "\n" + timestamp + "\n" + nonce + "\n" + bodyHash;
-      headers["X-WB-Session"] = session.sessionId;
+      var canonical = "WB-REQUEST-V1\n" + key.id + "\n" + method + "\n" + path +
+        "\n" + timestamp + "\n" + nonce + "\n" + bodyHash;
+      headers["X-WB-Key-Id"] = key.id;
       headers["X-WB-Timestamp"] = timestamp;
       headers["X-WB-Nonce"] = nonce;
-      headers["X-WB-Signature"] = WBAuth.hmacHex(session.secret, canonical);
+      headers["X-WB-Signature"] = await WBAuth.sign(key.privateKey, canonical);
     }
     options.headers = headers;
     return fetch(url(path), options);
@@ -95,69 +126,8 @@
     var response = await signedFetch(path, options);
     var type = response.headers.get("content-type") || "";
     var data = type.indexOf("application/json") >= 0 ? await response.json() : await response.text();
-    if (!response.ok || (data && data.ok === false)) {
-      if (response.status === 401 && /session expired|session missing/i.test((data && data.error) || "")) clearAuthSession();
-      throw new Error((data && data.error) || ("HTTP " + response.status));
-    }
+    if (!response.ok || (data && data.ok === false)) throw new Error((data && data.error) || ("HTTP " + response.status));
     return data;
-  }
-  function takePairFragment() {
-    var match = /^#pair=(pc|mumu)\.([0-9a-f]{64})$/i.exec(location.hash);
-    if (!match) return null;
-    try { history.replaceState(null, "", location.pathname + location.search); } catch (_) {}
-    return {slot:match[1].toLowerCase(), code:match[2].toLowerCase()};
-  }
-  async function autoPairFromFragment() {
-    var pair = takePairFragment();
-    if (!pair) return false;
-    state.baseUrl = location.origin;
-    localStorage.setItem("wb.baseUrl", state.baseUrl);
-    state.authSession = null;
-    var challengeResponse = await fetch(url("/api/v1/auth/challenge"), {cache:"no-store"});
-    var challenge = await challengeResponse.json();
-    if (!challengeResponse.ok || !challenge.ok) throw new Error(challenge.error || "无法获取配对挑战");
-    var clientNonce = WBAuth.randomHex(16);
-    var timestampMs = challenge.serverTimeMs;
-    var proofMessage = "WB-PAIR-V1\n" + pair.slot + "\n" + challenge.challengeId + "\n" + clientNonce + "\n" + timestampMs;
-    var proof = WBAuth.hmacHex(pair.code, proofMessage);
-    var pairResponse = await fetch(url("/api/v1/auth/pair"), {
-      method:"POST", headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({slot:pair.slot, challengeId:challenge.challengeId, clientNonce:clientNonce, timestampMs:timestampMs, proof:proof}),
-      cache:"no-store"
-    });
-    var result = await pairResponse.json();
-    if (!pairResponse.ok || !result.ok) throw new Error(result.error || "自动配对失败");
-    var sessionMessage = "WB-SESSION-V1\n" + pair.slot + "\n" + challenge.challengeId + "\n" + clientNonce + "\n" + result.sessionId;
-    state.authSession = {
-      sessionId:result.sessionId,
-      secret:WBAuth.hmacHex(pair.code, sessionMessage),
-      expiresAtMs:result.expiresAtMs,
-      clockOffsetMs:result.serverTimeMs - Date.now()
-    };
-    persistAuthSession();
-    toast("安全配对成功 · 本浏览器已自动保存会话");
-    return true;
-  }
-  async function createPairLink(slot) {
-    try {
-      var result = await api("/api/v1/auth/pair-link", {method:"POST", body:{slot:slot}});
-      var pairCode = WBAuth.hmacHex(
-        state.authSession.secret,
-        "WB-PAIR-LINK-V1\n" + slot + "\n" + result.pairNonce + "\n" + state.authSession.sessionId
-      );
-      var current = new URL(state.baseUrl);
-      current.hostname = slot === "mumu" ? "10.0.2.2" : "127.0.0.1";
-      current.pathname = "/";
-      current.search = "";
-      current.hash = "pair=" + slot + "." + pairCode;
-      var pairUrl = current.toString();
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(pairUrl);
-        toast((slot === "mumu" ? "MuMu" : "PC") + " 一次性配对链接已复制");
-      } else {
-        window.prompt("复制一次性配对链接（10 分钟内有效）", pairUrl);
-      }
-    } catch (error) { toast("生成配对链接失败：" + error.message); }
   }
   function timeoutSignal(ms) {
     if (typeof AbortController === "undefined") return undefined;
@@ -169,6 +139,7 @@
     try {
       var data = await api("/api/v1/health", {signal:timeoutSignal(2500)});
       state.health = data;
+      if (data.serverTimeMs) state.serverClockOffsetMs = data.serverTimeMs - Date.now();
       return data;
     } catch (error) { state.health = null; throw error; }
   }
@@ -193,6 +164,7 @@
             '<button class="rail-btn" data-nav="apps"><span class="glyph">▦</span>应用</button>' +
             '<button class="rail-btn" data-nav="browser"><span class="glyph">◎</span>浏览器</button>' +
             '<button class="rail-btn" data-nav="taskmanager"><span class="glyph">↗</span>59997</button>' +
+            '<button class="rail-btn" data-nav="deploy"><span class="glyph">⌑</span>部署</button>' +
             '<div class="rail-spacer"></div><button class="rail-btn" data-nav="settings"><span class="glyph">⚙</span>设置</button>' +
           '</nav>' +
           '<main class="workarea" id="workarea">' +
@@ -236,7 +208,7 @@
     document.querySelectorAll(".rail-btn").forEach(function (button) {
       button.classList.toggle("active", button.getAttribute("data-nav") === page);
     });
-    var names = {home:"工作站概览",commands:"命令中心",files:"文件管理器",apps:"应用与进程",browser:"浏览器",taskmanager:"TaskManager 兼容窗口",settings:"连接设置"};
+    var names = {home:"工作站概览",commands:"命令中心",files:"文件管理器",apps:"应用与进程",browser:"浏览器",taskmanager:"TaskManager 兼容窗口",deploy:"部署与授权",settings:"连接设置"};
     $("#crumb").textContent = names[page] || "工作站";
     if (page === "home") renderHome();
     else if (page === "commands") renderCommands();
@@ -244,6 +216,7 @@
     else if (page === "apps") renderApps();
     else if (page === "browser") renderBrowser();
     else if (page === "taskmanager") renderTaskManager();
+    else if (page === "deploy") renderDeployment();
     else renderSettings();
   }
   function paneHead(title, sub, actions) {
@@ -595,52 +568,279 @@
         "\n\n这通常是浏览器 CORS / 混合内容 / Private Network Access 限制。请在 TaskManager 原生交互环境执行，或先打开同源服务端页面。";
     }
   }
+  var DEPLOY_REF = "PUBKEY_COMMIT_REF";
+  function deploymentKeys() {
+    var source = state.serverKeys && state.serverKeys.length ? state.serverKeys : state.deviceKeys;
+    var seen = {};
+    return source.filter(function (item) {
+      if (!item || !item.publicKey || seen[item.id]) return false;
+      seen[item.id] = true;
+      return true;
+    });
+  }
+  function buildDeploymentCommand() {
+    var keys = deploymentKeys().map(function (item) {
+      var parsed = WBAuth.parsePublicKey(item.publicKey);
+      var label = String(item.label || item.comment || "").replace(/^webbridge:/, "")
+        .replace(/[^A-Za-z0-9._ -]/g, "_").trim().slice(0,48);
+      return parsed.publicKey + (label ? " webbridge:" + label : "");
+    });
+    if (!keys.length) throw new Error("至少需要一个授权公钥");
+    var port = Math.max(1024, Math.min(65535, Number($("#deploy-port") && $("#deploy-port").value) || 18999));
+    var bind = $("#deploy-bind") ? $("#deploy-bind").value : "lan";
+    var keyArg = keys.join(";");
+    var scriptUrl = "https://testingcf.jsdelivr.net/gh/silencestarrystarry/web_bridge@" +
+      DEPLOY_REF + "/scripts/bootstrap-pubkey.ps1";
+    var command = "$u=" + psq(scriptUrl) +
+      ";$f=Join-Path $env:TEMP 'wb-bootstrap-pubkey.ps1';iwr $u -OutFile $f -UseBasicParsing -TimeoutSec 20;& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $f -Port " +
+      port + " -AuthorizedKeys " + psq(keyArg);
+    if (bind === "loopback") command += " -LoopbackOnly";
+    return command;
+  }
+  function connectionUrlForKey(base, key) {
+    var target = new URL(String(base || "http://127.0.0.1:18999").trim());
+    target.hash = "wb-key=" + key.privateKey;
+    return target.toString();
+  }
+  function keyRowHtml(item, serverMode) {
+    var local = state.deviceKeys.find(function (entry) { return entry.id === item.id; });
+    var hasPrivate = !!(local && local.privateKey);
+    var isCurrent = item.id === state.activeKeyId;
+    var label = item.label || String(item.comment || "").replace(/^webbridge:/, "") || (hasPrivate ? "此浏览器" : "外部设备");
+    var fingerprint = item.fingerprint || item.id;
+    try { fingerprint = WBAuth.parsePublicKey(item.publicKey).fingerprint; } catch (_) {}
+    return '<div class="auth-key-row"><div class="auth-key-meta"><div class="auth-key-name">' +
+      esc(label) + (isCurrent ? ' <span class="key-tag">当前</span>' : '') +
+      (hasPrivate ? ' <span class="key-tag local">有私钥</span>' : '') +
+      '</div><div class="auth-key-id">' + esc(fingerprint) + '</div>' +
+      '<details><summary>查看 SSH 公钥</summary><textarea class="field key-public" readonly rows="2">' +
+      esc(item.publicKey) + '</textarea></details></div><div class="auth-key-actions">' +
+      (hasPrivate && !isCurrent ? '<button class="btn" data-use-key="' + esc(item.id) + '">设为当前</button>' : '') +
+      '<button class="btn" data-copy-key="' + esc(item.id) + '">复制</button>' +
+      '<button class="btn" data-rename-key="' + esc(item.id) + '">改名</button>' +
+      '<button class="btn danger" data-remove-key="' + esc(item.id) + '"' +
+      ((isCurrent || (serverMode && deploymentKeys().length <= 1)) ? ' disabled' : '') + '>撤销</button></div></div>';
+  }
+  async function renderDeployment() {
+    if (!state.deviceKeys.some(function (item) { return !!item.privateKey; })) {
+      try { makeDeviceKey("此浏览器"); }
+      catch (error) {
+        $("#pane").innerHTML = paneHead("部署与授权", "当前浏览器无法生成安全密钥") +
+          '<div class="pane-body"><div class="settings-card"><h3>密钥生成失败</h3><div class="help">' +
+          esc(error.message) + '。请使用支持安全随机数和 BigInt 的现代浏览器。</div></div></div>';
+        return;
+      }
+    }
+    var currentKey = activeDeviceKey();
+    state.serverKeys = null;
+    if (state.health && currentKey) {
+      try {
+        var remote = await api("/api/v1/auth/keys");
+        state.serverKeys = remote.keys || [];
+      } catch (_) {}
+    }
+    var serverMode = !!state.serverKeys;
+    var keyItems = serverMode ? state.serverKeys : state.deviceKeys;
+    var command = state.deployCommand || buildDeploymentCommand();
+    var connectBase = state.deployBaseUrl || "http://127.0.0.1:18999";
+    var connectLink = currentKey ? connectionUrlForKey(connectBase, currentKey) : "";
+    $("#pane").innerHTML = paneHead("部署与授权", "SSH 风格公钥 · 浏览器本地私钥 · 每次请求独立签名",
+      '<button class="btn" id="deploy-new-key">生成新设备密钥</button>') +
+      '<div class="pane-body"><div class="deploy-grid">' +
+      '<div class="settings-card"><h3>当前浏览器身份</h3><div class="help">私钥只保存在当前浏览器本地存储，不会进入部署命令，也不会发送给服务端。</div>' +
+      '<div class="auth-key-id" style="margin:10px 0">' + esc(currentKey ? currentKey.fingerprint || currentKey.id : "未生成") + '</div>' +
+      '<div class="param"><label class="label">连接地址</label><input class="field" id="connect-base" value="' + esc(connectBase) + '" placeholder="http://127.0.0.1:18999"></div>' +
+      '<div class="category-row"><button class="btn" id="copy-public-current">复制当前公钥</button><button class="btn primary" id="copy-connect-link">复制连接链接</button></div>' +
+      '<div class="help">连接链接的 URL 片段携带私钥，只用于把当前身份导入服务端页面；片段不会发送到 HTTP 服务端，页面导入后会立即清除。不要把连接链接发给不可信的人。</div></div>' +
+      '<div class="settings-card"><h3>授权设备 ' + (serverMode ? '<span class="key-tag local">服务端实时列表</span>' : '<span class="key-tag">本地部署清单</span>') + '</h3>' +
+      '<div class="auth-key-list">' + (keyItems.length ? keyItems.map(function (item) { return keyRowHtml(item, serverMode); }).join("") :
+        '<div class="help">还没有授权公钥。</div>') + '</div>' +
+      '<div class="param"><label class="label">设备名称</label><input class="field" id="new-key-label" placeholder="例如：MuMu、笔记本、手机"></div>' +
+      '<div class="param"><label class="label">SSH 公钥</label><textarea class="field" id="new-public-key" rows="3" placeholder="粘贴其他设备生成的 ecdsa-sha2-nistp256 公钥"></textarea></div>' +
+      '<button class="btn primary" id="add-public-key">添加并授权</button>' +
+      '<div class="help">其他设备先打开同一部署页面，生成自己的密钥，然后只把公钥复制到这里。该设备的私钥仍留在它自己的浏览器中。</div></div>' +
+      '<div class="settings-card"><h3>生成部署指令</h3><div class="param"><label class="label">服务端端口</label><input class="field" id="deploy-port" value="18999" inputmode="numeric"></div>' +
+      '<div class="param"><label class="label">监听范围</label><select class="field" id="deploy-bind"><option value="lan">局域网 / MuMu 可访问（0.0.0.0）</option><option value="loopback">仅本机（127.0.0.1）</option></select></div>' +
+      '<div class="category-row"><button class="btn" id="rebuild-deploy-command">重新生成</button><button class="btn primary" id="copy-deploy-command">复制部署指令</button></div>' +
+      '<textarea class="field deploy-command" id="deploy-command" rows="5" spellcheck="false">' + esc(command) + '</textarea>' +
+      '<div class="help">指令可直接查看、编辑和复制。命令只包含公钥；启动后端时通过 --authorized-key 参数载入。增加或撤销设备后，可重新生成命令用于下次部署。</div></div>' +
+      '</div></div>';
+    $("#deploy-new-key").onclick = async function () {
+      var previous = activeDeviceKey(), item = null;
+      try {
+        var label = window.prompt("设备名称", "新设备");
+        if (label === null) return;
+        item = makeDeviceKey(label || "新设备");
+        if (serverMode && previous) {
+          selectDeviceKey(previous.id);
+          await api("/api/v1/auth/keys/add", {method:"POST", body:{publicKey:item.publicKey, label:item.label}});
+          selectDeviceKey(item.id);
+        }
+        state.deployCommand = "";
+        toast("已生成并授权：" + item.fingerprint);
+        renderDeployment();
+      } catch (error) {
+        if (item && serverMode) {
+          state.deviceKeys = state.deviceKeys.filter(function (entry) { return entry.id !== item.id; });
+          saveDeviceKeys();
+        }
+        if (previous) selectDeviceKey(previous.id);
+        toast("生成或授权失败：" + error.message);
+      }
+    };
+    $("#copy-public-current").onclick = function () {
+      var key = activeDeviceKey();
+      if (key) copyText(key.publicKey, "SSH 公钥");
+    };
+    $("#copy-connect-link").onclick = function () {
+      var key = activeDeviceKey();
+      if (!key) return;
+      state.deployBaseUrl = $("#connect-base").value.trim();
+      copyText(connectionUrlForKey(state.deployBaseUrl, key), "连接链接");
+    };
+    $("#add-public-key").onclick = async function () {
+      try {
+        var parsed = WBAuth.parsePublicKey($("#new-public-key").value);
+        var label = $("#new-key-label").value.trim() || "外部设备";
+        var serverHasKey = serverMode && keyItems.some(function (item) { return item.id === parsed.id; });
+        if (serverHasKey || (!serverMode && state.deviceKeys.some(function (item) { return item.id === parsed.id; }))) {
+          throw new Error("该公钥已存在");
+        }
+        if (serverMode) await api("/api/v1/auth/keys/add", {method:"POST", body:{publicKey:parsed.publicKey, label:label}});
+        var localExisting = state.deviceKeys.find(function (item) { return item.id === parsed.id; });
+        if (localExisting) {
+          localExisting.label = label;
+          localExisting.publicKey = parsed.publicKey;
+          localExisting.fingerprint = parsed.fingerprint;
+        } else {
+          state.deviceKeys.push({
+            id:parsed.id, label:label, publicKey:parsed.publicKey,
+            fingerprint:parsed.fingerprint, privateKey:"", createdAt:Date.now()
+          });
+        }
+        saveDeviceKeys();
+        $("#new-public-key").value = "";
+        $("#new-key-label").value = "";
+        toast("已添加授权公钥");
+        state.deployCommand = "";
+        renderDeployment();
+      } catch (error) { toast("添加失败：" + error.message); }
+    };
+    document.querySelectorAll("[data-use-key]").forEach(function (button) {
+      button.onclick = function () {
+        selectDeviceKey(button.getAttribute("data-use-key"));
+        state.deployCommand = "";
+        renderDeployment();
+      };
+    });
+    document.querySelectorAll("[data-copy-key]").forEach(function (button) {
+      button.onclick = function () {
+        var item = keyItems.find(function (entry) { return entry.id === button.getAttribute("data-copy-key"); });
+        if (item) copyText(item.publicKey, "SSH 公钥");
+      };
+    });
+    document.querySelectorAll("[data-rename-key]").forEach(function (button) {
+      button.onclick = async function () {
+        var id = button.getAttribute("data-rename-key");
+        var item = keyItems.find(function (entry) { return entry.id === id; });
+        if (!item) return;
+        var oldLabel = item.label || item.comment || "设备";
+        var label = window.prompt("修改设备名称", oldLabel);
+        if (label === null) return;
+        try {
+          if (serverMode) await api("/api/v1/auth/keys/rename", {method:"POST", body:{keyId:id, label:label}});
+          var local = state.deviceKeys.find(function (entry) { return entry.id === id; });
+          if (local) { local.label = label; saveDeviceKeys(); }
+          item.label = label;
+          state.deployCommand = "";
+          renderDeployment();
+        } catch (error) { toast("改名失败：" + error.message); }
+      };
+    });
+    document.querySelectorAll("[data-remove-key]").forEach(function (button) {
+      button.onclick = async function () {
+        var id = button.getAttribute("data-remove-key");
+        if (!window.confirm("撤销此设备的授权？")) return;
+        try {
+          if (serverMode) await api("/api/v1/auth/keys/remove", {method:"POST", body:{keyId:id}});
+          state.deviceKeys = state.deviceKeys.filter(function (entry) { return entry.id !== id; });
+          saveDeviceKeys();
+          if (state.activeKeyId === id) {
+            var next = state.deviceKeys.find(function (entry) { return !!entry.privateKey; });
+            if (next) selectDeviceKey(next.id);
+          }
+          state.deployCommand = "";
+          toast("设备授权已撤销");
+          renderDeployment();
+        } catch (error) { toast("撤销失败：" + error.message); }
+      };
+    });
+    $("#rebuild-deploy-command").onclick = function () {
+      try {
+        state.deployCommand = buildDeploymentCommand();
+        $("#deploy-command").value = state.deployCommand;
+        toast("部署指令已重新生成");
+      } catch (error) { toast(error.message); }
+    };
+    $("#deploy-command").oninput = function () { state.deployCommand = this.value; };
+    $("#copy-deploy-command").onclick = function () { copyText($("#deploy-command").value, "部署指令"); };
+  }
   function renderSettings() {
-    var sessionText = state.authSession
-      ? ("已配对 · 有效期至 " + new Date(state.authSession.expiresAtMs).toLocaleString())
-      : "未配对 · 请使用部署脚本输出的 PC / MuMu 一次性链接打开";
-    $("#pane").innerHTML = paneHead("连接设置", "服务端连接与浏览器自动配对", '<button class="btn primary" id="settings-save">保存并测试</button>') +
+    var key = activeDeviceKey();
+    var authText = key ? ("已配置签名身份 · " + (key.fingerprint || key.id)) : "未配置私钥";
+    $("#pane").innerHTML = paneHead("连接设置", "独立服务端连接", '<button class="btn primary" id="settings-save">保存并测试</button>') +
       '<div class="pane-body"><div class="settings-grid">' +
-      '<div class="settings-card"><h3>独立服务端</h3><div class="param"><label class="label">服务端地址</label><input class="field" id="setting-url" value="' + esc(state.baseUrl) + '" placeholder="http://127.0.0.1:18999"></div>' +
-      '<div class="category-row"><button class="chip" id="set-pc">本机 127.0.0.1</button><button class="chip" id="set-mumu">MuMu 10.0.2.2</button></div>' +
-      '<div class="param"><label class="label">安全会话</label><div class="help" id="auth-status">' + esc(sessionText) + '</div></div>' +
-      '<div class="help">首次打开部署输出的配对链接后，浏览器会自动完成一次性配对。此后每个请求自动使用 HMAC-SHA256 签名、时间戳和随机 nonce；不需要手动复制或填写 Token。</div></div>' +
-      '<div class="settings-card"><h3>为其他设备配对</h3><div class="help">通过当前已授权会话生成短时、一次性的设备链接。配对码只放在 URL 片段中，不会随 HTTP 请求发送。</div>' +
-      '<div class="category-row"><button class="btn" id="pair-new-pc">生成 PC 配对链接</button><button class="btn primary" id="pair-new-mumu">生成 MuMu 配对链接</button></div>' +
-      '<div class="help">配对链接 10 分钟有效，成功使用一次后立即失效。请求签名不能重复使用；服务端同时校验时间戳、nonce 和客户端地址。</div></div>' +
-      '<div class="settings-card"><h3>手动启动</h3><div class="help">本机仅监听：</div><pre class="code-preview">python wb_server.py --host 127.0.0.1 --port 18999</pre>' +
-      '<div class="help">MuMu / 局域网访问：</div><pre class="code-preview">python wb_server.py --host 0.0.0.0 --port 18999</pre>' +
-       async function saveSettings() {
+      '<div class="settings-card"><h3>服务端地址</h3><div class="param"><label class="label">API 地址</label><input class="field" id="setting-url" value="' + esc(state.baseUrl) + '" placeholder="http://127.0.0.1:18999"></div>' +
+      '<div class="help">签名身份：' + esc(authText) + '</div><div class="help">所有管理 API 使用 ECDSA P-256 私钥签名；服务端仅保存 SSH 格式公钥。</div></div>' +
+      '<div class="settings-card"><h3>部署与设备授权</h3><div class="help">在部署页面生成公钥和启动指令，也可以添加、复制、改名或撤销其他设备的公钥。</div>' +
+      '<button class="btn primary" id="go-deploy">打开部署与授权</button></div>' +
+      '<div class="settings-card"><h3>手动启动</h3><div class="help">服务端启动时必须提供至少一个 --authorized-key。建议使用部署页面生成的完整命令。</div>' +
+      '<pre class="code-preview">python wb_server.py --host 127.0.0.1 --port 18999 --authorized-key "SSH_PUBLIC_KEY"</pre></div>' +
+      '</div></div>';
+    $("#settings-save").onclick = saveSettings;
+    $("#go-deploy").onclick = function () { navigate("deploy"); };
+  }
+  async function saveSettings() {
     var previousBase = state.baseUrl;
     state.baseUrl = $("#setting-url").value.trim().replace(/\/+$/, "");
     localStorage.setItem("wb.baseUrl", state.baseUrl);
-    if (previousBase !== state.baseUrl) state.authSession = loadAuthSession(state.baseUrl);
     try {
       var health = await probe();
       setConnected(health);
-      if (!state.authSession) {
-        toast("服务端在线 · 请打开对应的一次性配对链接");
-        renderSettings();
+      if (!activeDeviceKey()) {
+        toast("服务端在线 · 请先配置浏览器私钥");
+        renderDeployment();
         return;
       }
       state.system = await api("/api/v1/system");
       toast("连接成功 · v" + health.version);
       renderHome();
-    } catch (e) { setConnected(null); toast("连接失败：" + e.message); }
+    } catch (error) {
+      setConnected(null);
+      toast("连接失败：" + error.message);
+    }
   }
   async function refreshStatus() {
     try {
-      var health = await probe(); setConnected(health);
-      if (health.os === "windows") { var shOption = $("#shell option[value=sh]"); if (shOption) shOption.remove(); }
-      else { $("#shell").value = "sh"; state.shell = "sh"; }
-      if (!state.authSession) {
-        $("#term-context").textContent = "服务端在线 · 尚未配对，请打开部署输出的一次性配对链接";
-        toast("服务端在线，但当前浏览器尚未配对");
+      var health = await probe();
+      setConnected(health);
+      if (health.os === "windows") {
+        var shOption = $("#shell option[value=sh]");
+        if (shOption) shOption.remove();
+      } else {
+        $("#shell").value = "sh"; state.shell = "sh";
+      }
+      if (!activeDeviceKey()) {
+        $("#term-context").textContent = "服务端在线 · 尚未配置签名私钥，请打开部署页面";
         return;
       }
       state.system = await api("/api/v1/system");
-      toast("状态已刷新"); if (state.active === "home") renderHome();
-    } catch (e) { setConnected(state.health); toast("服务端状态异常：" + e.message); }
+      toast("状态已刷新");
+      if (state.active === "home") renderHome();
+    } catch (error) {
+      setConnected(state.health);
+      toast("服务端状态异常：" + error.message);
+    }
   }
   function termLine(text, cls) {
     var out = $("#term-output"), span = document.createElement("span");
@@ -687,26 +887,34 @@
   }
   frame();
   (async function init() {
-    var pairError = "";
-    try { await autoPairFromFragment(); } catch (pairFailure) { pairError = pairFailure.message || String(pairFailure); }
+    try { consumePrivateKeyFragment(); } catch (error) { toast("导入私钥失败：" + error.message); }
     try {
-      var health = await probe(); setConnected(health);
-      if (!state.authSession) {
-        $("#term-context").textContent = pairError
-          ? ("服务端在线 · 自动配对失败：" + pairError)
-          : "服务端在线 · 尚未配对，请打开部署输出的一次性配对链接";
-      } else {
+      var health = await probe();
+      setConnected(health);
+      if (!activeDeviceKey()) {
+        $("#term-context").textContent = "服务端在线 · 请先在部署与授权中生成或导入设备密钥";
+        navigate("deploy");
+        return;
+      }
+      try {
         state.system = await api("/api/v1/system");
         if (!state.filePath) state.filePath = state.system.downloads;
-        if (health.os === "windows") { var shOption = $("#shell option[value=sh]"); if (shOption) shOption.remove(); }
-        else { $("#shell").value = "sh"; state.shell = "sh"; }
+        if (health.os === "windows") {
+          var shOption = $("#shell option[value=sh]");
+          if (shOption) shOption.remove();
+        } else {
+          $("#shell").value = "sh"; state.shell = "sh";
+        }
+      } catch (authError) {
+        $("#term-context").textContent = "服务端在线 · 当前公钥未授权：" + authError.message;
+        navigate("deploy");
+        return;
       }
-    } catch (e) {
-      setConnected(state.health);
-      $("#term-context").textContent = state.health
-        ? ("服务端在线 · " + e.message)
-        : ("未连接 · " + state.baseUrl);
+    } catch (error) {
+      setConnected(null);
+      $("#term-context").textContent = "未连接 · " + state.baseUrl;
+      navigate("deploy");
     }
-    if (state.active === "home" && state.authSession) renderHome();
+    if (state.active === "home" && state.system) renderHome();
   })();
 })();

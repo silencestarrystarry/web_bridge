@@ -1,12 +1,24 @@
-# Web Bridge bootstrapper. Keep this short-running: no long health-check loop.
+# Web Bridge public-key bootstrap. The TaskManager call returns quickly; the Python
+# agent is launched as a separate process and owns normal runtime operations.
 param(
     [int]$Port = 18999,
     [string]$BaseUrl = 'https://testingcf.jsdelivr.net/gh/silencestarrystarry/web_bridge@workstation-rebuild/',
+    [string]$AuthorizedKeys = '',
     [switch]$LoopbackOnly
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+$authorizedKeyLines = @($AuthorizedKeys -split ';' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+if ($authorizedKeyLines.Count -lt 1) {
+    throw 'No SSH public keys supplied. Generate the deployment command from Web Bridge.'
+}
+foreach ($keyLine in $authorizedKeyLines) {
+    if ($keyLine -notmatch '^ecdsa-sha2-nistp256 [A-Za-z0-9+/=]+(?: [A-Za-z0-9._ -]{1,80})?
+        throw 'Invalid key. Expected an SSH ecdsa-sha2-nistp256 public key.'
+    }
+}
 
 function Find-Python {
     $candidates = @()
@@ -36,21 +48,29 @@ $server = Join-Path $root 'wb_server.py'
 $log = Join-Path $root 'server.log'
 $outLog = Join-Path $root 'server-stdout.log'
 $errLog = Join-Path $root 'server-stderr.log'
+$authFile = Join-Path $root 'authorized_keys'
 $py = Find-Python
 
-# Reuse an existing Web Bridge instance; never kill an unrelated listener.
+# Health is public. Restart only a Web Bridge process we can identify by appId.
+$existing = $null
 try {
     $existing = Invoke-RestMethod -Uri ("http://127.0.0.1:{0}/api/v1/health" -f $Port) -TimeoutSec 2
-    if ($existing.ok) {
-        Write-Output ("WB_ALREADY_RUNNING=http://127.0.0.1:{0}/" -f $Port)
-        exit 0
-    }
 } catch {}
+if ($existing -and $existing.ok) {
+    if ($existing.appId -ne 'web-bridge') {
+        throw ("Port {0} is occupied by an unrecognized service. It was not stopped." -f $Port)
+    }
+    if ($existing.authMode -ne 'ssh-p256-ecdsa-sha256') {
+        throw ("An older Web Bridge authentication version is using port {0} (PID {1}). Stop it manually, then rerun." -f $Port, $existing.pid)
+    }
+    if ($existing.pid -and $existing.pid -ne $PID) {
+        Stop-Process -Id ([int]$existing.pid) -Force -ErrorAction Stop
+        Start-Sleep -Milliseconds 400
+    }
+}
 
-# Download the standalone server. Prefer branch URLs on the China-friendly mirror;
-# use immutable commit URLs on the official CDN / GitHub as fallbacks.
-$asset = 'dist/wb_server-20261214.py'
-$assetRef = '073c307e47da403ad84ed1cdfb474960f56ed462'
+$asset = 'dist/wb_server-pubkey.py'
+$assetRef = 'PUBKEY_COMMIT_REF'
 $branch = 'workstation-rebuild'
 $urls = @(
     ($BaseUrl.TrimEnd('/') + '/' + $asset),
@@ -58,95 +78,62 @@ $urls = @(
     ('https://fastly.jsdelivr.net/gh/silencestarrystarry/web_bridge@' + $branch + '/' + $asset),
     ('https://cdn.jsdelivr.net/gh/silencestarrystarry/web_bridge@' + $assetRef + '/' + $asset),
     ('https://gcore.jsdelivr.net/gh/silencestarrystarry/web_bridge@' + $assetRef + '/' + $asset),
-    ('https://raw.githubusercontent.com/silencestarrystarry/web_bridge/' + $assetRef + '/' + $asset),
-    ('https://silencestarrystarry.github.io/web_bridge/' + $asset)
+    ('https://raw.githubusercontent.com/silencestarrystarry/web_bridge/' + $assetRef + '/' + $asset)
 ) | Select-Object -Unique
+
 $tmp = $server + '.download'
 $downloaded = $false
 $downloadErrors = New-Object System.Collections.Generic.List[string]
 $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
-
 foreach ($uri in $urls) {
     Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
-    $transferOk = $false
-
+    $ok = $false
     if ($curl) {
         try {
-            $curlOutput = & $curl.Source --location --fail --silent --show-error --connect-timeout 5 --max-time 18 $uri --output $tmp 2>&1
-            $curlCode = $LASTEXITCODE
-            if ($curlCode -eq 0) {
-                $transferOk = $true
-            } else {
-                $detail = ($curlOutput | Out-String).Trim()
-                $downloadErrors.Add(("curl exit {0}: {1}" -f $curlCode, $detail))
-            }
-        } catch {
-            $downloadErrors.Add(("curl exception: " + $_.Exception.Message))
-        }
+            & $curl.Source --location --fail --silent --show-error --connect-timeout 5 --max-time 18 $uri --output $tmp 2>$null
+            if ($LASTEXITCODE -eq 0) { $ok = $true }
+        } catch {}
     }
-
-    # Always try the PowerShell transport after a curl failure.
-    if (-not $transferOk) {
+    if (-not $ok) {
         try {
             Invoke-WebRequest -Uri $uri -OutFile $tmp -UseBasicParsing -TimeoutSec 18
-            $transferOk = $true
+            $ok = $true
         } catch {
-            $downloadErrors.Add(("IWR: " + $_.Exception.Message))
+            $downloadErrors.Add($_.Exception.Message)
         }
     }
-
-    if ($transferOk -and (Test-Path -LiteralPath $tmp)) {
+    if ($ok -and (Test-Path -LiteralPath $tmp)) {
         $length = (Get-Item -LiteralPath $tmp).Length
-        if ($length -gt 20000) {
-            try {
-                $signature = Get-Content -LiteralPath $tmp -TotalCount 1 -Encoding UTF8 -ErrorAction Stop
-                $bundleText = [System.IO.File]::ReadAllText($tmp, [System.Text.Encoding]::UTF8)
-                if ($signature -match 'python3' -and $bundleText.Contains('UI_BUNDLE_B64 = "')) {
-                    $downloaded = $true
-                    Write-Output ("WB_DOWNLOAD_SOURCE={0}" -f $uri)
-                    Write-Output ("WB_DOWNLOAD_BYTES={0}" -f $length)
-                    break
-                }
-                $preview = $bundleText.Substring(0, [Math]::Min(160, $bundleText.Length)).Replace([char]13, " ").Replace([char]10, " ")
-                $downloadErrors.Add(("Validation failed ({0} bytes): {1}" -f $length, $preview))
-            } catch {
-                $downloadErrors.Add(("Validation exception: " + $_.Exception.Message))
+        if ($length -gt 30000) {
+            $text = [System.IO.File]::ReadAllText($tmp, [System.Text.Encoding]::UTF8)
+            if ($text.Contains('UI_BUNDLE_B64 = "') -and $text.Contains('ssh-p256-ecdsa-sha256')) {
+                $downloaded = $true
+                Write-Output ("WB_DOWNLOAD_SOURCE={0}" -f $uri)
+                Write-Output ("WB_DOWNLOAD_BYTES={0}" -f $length)
+                break
             }
-        } else {
-            $downloadErrors.Add(("Downloaded file too small ({0} bytes) from {1}" -f $length, $uri))
         }
     }
 }
-
 if (-not $downloaded) {
-    Write-Output 'WB_DOWNLOAD_FAILED=1'
     foreach ($entry in $downloadErrors) { Write-Output ("WB_DOWNLOAD_ERROR={0}" -f $entry) }
-    if (Test-Path -LiteralPath $tmp) {
-        Write-Output ("WB_FAILED_FILE={0}" -f $tmp)
-    }
-    throw 'Could not download a valid standalone server bundle. See WB_DOWNLOAD_ERROR lines above.'
+    throw 'Could not download a valid public-key Web Bridge bundle.'
 }
 Move-Item -LiteralPath $tmp -Destination $server -Force
 
-# A random token is mandatory because the default bootstrap binds for MuMu/LAN access.
-$token = ''
 $bindHost = '0.0.0.0'
-if ($LoopbackOnly) {
-    $bindHost = '127.0.0.1'
-} else {
-    $bytes = New-Object byte[] 24
-    $rng = New-Object System.Security.Cryptography.RNGCryptoServiceProvider
-    $rng.GetBytes($bytes)
-    $rng.Dispose()
-    $token = ([BitConverter]::ToString($bytes)).Replace('-', '').ToLowerInvariant()
-}
+if ($LoopbackOnly) { $bindHost = '127.0.0.1' }
 
-# WMI starts the daemon outside the TaskManager request process tree where available.
-# The fallback is Start-Process without -Wait; neither path waits for serve_forever().
+# All values here are public keys. The browser private key is never copied to this host.
 $argLine = '"' + $server + '" --host ' + $bindHost + ' --port ' + $Port
-if ($token) { $argLine += ' --token "' + $token + '"' }
+$argLine += ' --authorized-keys-file "' + $authFile + '" --replace-authorized-keys'
+foreach ($keyLine in $authorizedKeyLines) {
+    $argLine += ' --authorized-key "' + $keyLine + '"'
+}
 $argLine += ' --log-file "' + $log + '"'
 $commandLine = '"' + $py + '" ' + $argLine
+
+# WMI creates the daemon outside the TaskManager request process tree where available.
 $processId = 0
 $method = ''
 try {
@@ -161,61 +148,161 @@ try {
     }
 } catch {}
 
-
 if (-not $processId) {
-    # Try a native detached process outside the TaskManager job object.
-    try {
-        if (-not ('WbNativeLauncher' -as [type])) {
-            Add-Type -TypeDefinition @"
-using System;
-using System.Text;
-using System.Runtime.InteropServices;
-public static class WbNativeLauncher {
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    public struct STARTUPINFO {
-        public int cb; public string lpReserved; public string lpDesktop; public string lpTitle;
-        public int dwX; public int dwY; public int dwXSize; public int dwYSize;
-        public int dwXCountChars; public int dwYCountChars; public int dwFillAttribute;
-        public int dwFlags; public short wShowWindow; public short cbReserved2;
-        public IntPtr lpReserved2; public IntPtr hStdInput; public IntPtr hStdOutput; public IntPtr hStdError;
-    }
-    [StructLayout(LayoutKind.Sequential)]
-    public struct PROCESS_INFORMATION {
-        public IntPtr hProcess; public IntPtr hThread; public int dwProcessId; public int dwThreadId;
-    }
-    [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode, EntryPoint="CreateProcessW")]
-    static extern bool CreateProcessW(string app, StringBuilder command, IntPtr pa, IntPtr ta,
-        bool inherit, uint flags, IntPtr env, string cwd, ref STARTUPINFO startup, out PROCESS_INFORMATION info);
-    [DllImport("kernel32.dll", SetLastError=true)]
-    static extern bool CloseHandle(IntPtr handle);
-    public static int Spawn(string command, string cwd) {
-        uint[] sets = new uint[] {
-            0x01000000u | 0x00000008u | 0x00000200u | 0x08000000u,
-            0x00000008u | 0x00000200u | 0x08000000u
-        };
-        foreach (uint flags in sets) {
-            STARTUPINFO si = new STARTUPINFO();
-            si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
-            PROCESS_INFORMATION pi;
-            if (CreateProcessW(null, new StringBuilder(command), IntPtr.Zero, IntPtr.Zero,
-                false, flags, IntPtr.Zero, cwd, ref si, out pi)) {
-                CloseHandle(pi.hThread);
-                CloseHandle(pi.hProcess);
-                return pi.dwProcessId;
-            }
-        }
-        return 0;
-    }
+    $process = Start-Process -FilePath $py -ArgumentList $argLine -WorkingDirectory $root -WindowStyle Hidden -RedirectStandardOutput $outLog -RedirectStandardError $errLog -PassThru
+    $processId = $process.Id
+    $method = 'Start-Process'
 }
-"@
-        }
-        $nativePid = [WbNativeLauncher]::Spawn($commandLine, $root)
-        if ($nativePid -gt 0) {
-            $processId = [int]$nativePid
-            $method = 'CreateProcessW'
-        }
+
+$healthOk = $false
+for ($i = 0; $i -lt 5; $i++) {
+    Start-Sleep -Milliseconds 200
+    try {
+        $health = Invoke-RestMethod -Uri ("http://127.0.0.1:{0}/api/v1/health" -f $Port) -TimeoutSec 1
+        if ($health.ok -and $health.authMode -eq 'ssh-p256-ecdsa-sha256') { $healthOk = $true; break }
     } catch {}
 }
+Write-Output ("WB_PID={0}" -f $processId)
+Write-Output ("WB_METHOD={0}" -f $method)
+Write-Output ("WB_HEALTH={0}" -f $(if ($healthOk) { 'OK' } else { 'PENDING' }))
+Write-Output ("WB_URL_PC=http://127.0.0.1:{0}/" -f $Port)
+if (-not $LoopbackOnly) { Write-Output ("WB_URL_MUMU=http://10.0.2.2:{0}/" -f $Port) }
+Write-Output 'WB_AUTH_MODE=ssh-p256-ecdsa-sha256'
+Write-Output ("WB_AUTHORIZED_KEYS={0}" -f $authorizedKeyLines.Count)
+Write-Output ("WB_KEYS_FILE={0}" -f $authFile)
+Write-Output ("WB_LOG={0}" -f $log)
+) {
+        throw 'Invalid key. Expected an SSH ecdsa-sha2-nistp256 public key.'
+    }
+}
+
+function Find-Python {
+    $candidates = @()
+    $cmd = Get-Command python.exe -ErrorAction SilentlyContinue
+    if ($cmd -and $cmd.Source) { $candidates += $cmd.Source }
+    $candidates += @(
+        (Join-Path $HOME 'scoop\apps\python\current\python.exe'),
+        'D:\python37\python.exe',
+        'C:\Python313\python.exe',
+        'C:\Python312\python.exe',
+        'C:\Python311\python.exe',
+        'C:\Python310\python.exe'
+    )
+    foreach ($candidate in ($candidates | Select-Object -Unique)) {
+        if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+        try {
+            $version = & $candidate -c "import sys; print(sys.version_info[0])" 2>$null
+            if ($LASTEXITCODE -eq 0 -and $version -and $version.Trim() -eq '3') { return $candidate }
+        } catch {}
+    }
+    throw 'Python 3 was not found. Install Python 3 or set it on PATH.'
+}
+
+$root = Join-Path $env:LOCALAPPDATA 'WebBridge'
+New-Item -ItemType Directory -Force -Path $root | Out-Null
+$server = Join-Path $root 'wb_server.py'
+$log = Join-Path $root 'server.log'
+$outLog = Join-Path $root 'server-stdout.log'
+$errLog = Join-Path $root 'server-stderr.log'
+$authFile = Join-Path $root 'authorized_keys'
+$py = Find-Python
+
+# Health is public. Restart only a Web Bridge process we can identify by appId.
+$existing = $null
+try {
+    $existing = Invoke-RestMethod -Uri ("http://127.0.0.1:{0}/api/v1/health" -f $Port) -TimeoutSec 2
+} catch {}
+if ($existing -and $existing.ok) {
+    if ($existing.appId -ne 'web-bridge') {
+        throw ("Port {0} is occupied by an unrecognized service. It was not stopped." -f $Port)
+    }
+    if ($existing.authMode -ne 'ssh-p256-ecdsa-sha256') {
+        throw ("An older Web Bridge authentication version is using port {0} (PID {1}). Stop it manually, then rerun." -f $Port, $existing.pid)
+    }
+    if ($existing.pid -and $existing.pid -ne $PID) {
+        Stop-Process -Id ([int]$existing.pid) -Force -ErrorAction Stop
+        Start-Sleep -Milliseconds 400
+    }
+}
+
+$asset = 'dist/wb_server-pubkey.py'
+$assetRef = 'PUBKEY_COMMIT_REF'
+$branch = 'workstation-rebuild'
+$urls = @(
+    ($BaseUrl.TrimEnd('/') + '/' + $asset),
+    ('https://testingcf.jsdelivr.net/gh/silencestarrystarry/web_bridge@' + $branch + '/' + $asset),
+    ('https://fastly.jsdelivr.net/gh/silencestarrystarry/web_bridge@' + $branch + '/' + $asset),
+    ('https://cdn.jsdelivr.net/gh/silencestarrystarry/web_bridge@' + $assetRef + '/' + $asset),
+    ('https://gcore.jsdelivr.net/gh/silencestarrystarry/web_bridge@' + $assetRef + '/' + $asset),
+    ('https://raw.githubusercontent.com/silencestarrystarry/web_bridge/' + $assetRef + '/' + $asset)
+) | Select-Object -Unique
+
+$tmp = $server + '.download'
+$downloaded = $false
+$downloadErrors = New-Object System.Collections.Generic.List[string]
+$curl = Get-Command curl.exe -ErrorAction SilentlyContinue
+foreach ($uri in $urls) {
+    Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+    $ok = $false
+    if ($curl) {
+        try {
+            & $curl.Source --location --fail --silent --show-error --connect-timeout 5 --max-time 18 $uri --output $tmp 2>$null
+            if ($LASTEXITCODE -eq 0) { $ok = $true }
+        } catch {}
+    }
+    if (-not $ok) {
+        try {
+            Invoke-WebRequest -Uri $uri -OutFile $tmp -UseBasicParsing -TimeoutSec 18
+            $ok = $true
+        } catch {
+            $downloadErrors.Add($_.Exception.Message)
+        }
+    }
+    if ($ok -and (Test-Path -LiteralPath $tmp)) {
+        $length = (Get-Item -LiteralPath $tmp).Length
+        if ($length -gt 30000) {
+            $text = [System.IO.File]::ReadAllText($tmp, [System.Text.Encoding]::UTF8)
+            if ($text.Contains('UI_BUNDLE_B64 = "') -and $text.Contains('ssh-p256-ecdsa-sha256')) {
+                $downloaded = $true
+                Write-Output ("WB_DOWNLOAD_SOURCE={0}" -f $uri)
+                Write-Output ("WB_DOWNLOAD_BYTES={0}" -f $length)
+                break
+            }
+        }
+    }
+}
+if (-not $downloaded) {
+    foreach ($entry in $downloadErrors) { Write-Output ("WB_DOWNLOAD_ERROR={0}" -f $entry) }
+    throw 'Could not download a valid public-key Web Bridge bundle.'
+}
+Move-Item -LiteralPath $tmp -Destination $server -Force
+
+$bindHost = '0.0.0.0'
+if ($LoopbackOnly) { $bindHost = '127.0.0.1' }
+
+# All values here are public keys. The browser private key is never copied to this host.
+$argLine = '"' + $server + '" --host ' + $bindHost + ' --port ' + $Port
+$argLine += ' --authorized-keys-file "' + $authFile + '" --replace-authorized-keys'
+foreach ($keyLine in $authorizedKeyLines) {
+    $argLine += ' --authorized-key "' + $keyLine + '"'
+}
+$argLine += ' --log-file "' + $log + '"'
+$commandLine = '"' + $py + '" ' + $argLine
+
+# WMI creates the daemon outside the TaskManager request process tree where available.
+$processId = 0
+$method = ''
+try {
+    $processClass = [wmiclass]'Win32_Process'
+    $startupClass = [wmiclass]'Win32_ProcessStartup'
+    $startup = $startupClass.CreateInstance()
+    $startup.ShowWindow = 0
+    $result = $processClass.Create($commandLine, $root, $startup)
+    if ($result -and $result.ReturnValue -eq 0 -and $result.ProcessId) {
+        $processId = [int]$result.ProcessId
+        $method = 'WMI'
+    }
+} catch {}
 
 if (-not $processId) {
     $process = Start-Process -FilePath $py -ArgumentList $argLine -WorkingDirectory $root -WindowStyle Hidden -RedirectStandardOutput $outLog -RedirectStandardError $errLog -PassThru
@@ -223,27 +310,20 @@ if (-not $processId) {
     $method = 'Start-Process'
 }
 
-Write-Output 'WB_START_REQUEST_ACCEPTED=1'
-
 $healthOk = $false
 for ($i = 0; $i -lt 5; $i++) {
     Start-Sleep -Milliseconds 200
     try {
         $health = Invoke-RestMethod -Uri ("http://127.0.0.1:{0}/api/v1/health" -f $Port) -TimeoutSec 1
-        if ($health.ok) { $healthOk = $true; break }
+        if ($health.ok -and $health.authMode -eq 'ssh-p256-ecdsa-sha256') { $healthOk = $true; break }
     } catch {}
-}
-if ($healthOk) {
-    Write-Output 'WB_HEALTH=OK'
-} else {
-    Write-Output 'WB_HEALTH=PENDING'
-    if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 12 }
-    if (Test-Path -LiteralPath $errLog) { Get-Content -LiteralPath $errLog -Tail 12 }
 }
 Write-Output ("WB_PID={0}" -f $processId)
 Write-Output ("WB_METHOD={0}" -f $method)
+Write-Output ("WB_HEALTH={0}" -f $(if ($healthOk) { 'OK' } else { 'PENDING' }))
 Write-Output ("WB_URL_PC=http://127.0.0.1:{0}/" -f $Port)
-Write-Output ("WB_URL_MUMU=http://10.0.2.2:{0}/" -f $Port)
-if ($token) { Write-Output ("WB_TOKEN={0}" -f $token) }
+if (-not $LoopbackOnly) { Write-Output ("WB_URL_MUMU=http://10.0.2.2:{0}/" -f $Port) }
+Write-Output 'WB_AUTH_MODE=ssh-p256-ecdsa-sha256'
+Write-Output ("WB_AUTHORIZED_KEYS={0}" -f $authorizedKeyLines.Count)
+Write-Output ("WB_KEYS_FILE={0}" -f $authFile)
 Write-Output ("WB_LOG={0}" -f $log)
-Write-Output 'The server starts independently. Open the URL above and enter WB_TOKEN in Settings when prompted.'

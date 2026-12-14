@@ -17,10 +17,10 @@ jobs:
       - name: Build standalone bundle
         run: python scripts/build.py
       - name: Compile Python
-        run: python -m py_compile server/wb_server.py dist/wb_server.py
+        run: python -m py_compile server/wb_server.py dist/wb_server.py dist/wb_server-pubkey.py dist/wb_server-pubkey.py
       - name: Unit tests
         run: python -m unittest discover -s tests -v
-      - name: Check frontend syntax and HMAC implementation
+      - name: Check frontend syntax and public-key signatures
         run: |
           node --check web/auth.js
           node --check web/app.js
@@ -35,15 +35,20 @@ jobs:
       - name: Build standalone bundle
         run: python scripts/build.py
       - name: Compile Python
-        run: python -m py_compile server/wb_server.py dist/wb_server.py
+        run: python -m py_compile server/wb_server.py dist/wb_server.py dist/wb_server-pubkey.py
       - name: Unit tests
         run: python -m unittest discover -s tests -v
+      - name: Check frontend public-key signatures
+        run: |
+          node --check web/auth.js
+          node --check web/app.js
+          node tests/test_auth.js
       - name: Parse bootstrap script
         shell: pwsh
         run: |
           $tokens = $null
           $errors = $null
-          foreach ($path in @("scripts/bootstrap.ps1", "scripts/bootstrap-hmac-v1.ps1")) {
+          foreach ($path in @("scripts/bootstrap.ps1", "scripts/bootstrap-20261214.ps1", "scripts/bootstrap-pubkey.ps1")) {
             if (Test-Path $path) {
               [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors) | Out-Null
               if ($errors.Count) { $errors | Out-String | Write-Error }

@@ -7,7 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SERVER = ROOT / "server" / "wb_server.py"
-OUTPUTS = [ROOT / "dist" / "wb_server.py", ROOT / "dist" / "wb_server-hmac-v1.py"]
+OUTPUTS = [ROOT / "dist" / "wb_server.py", ROOT / "dist" / "wb_server-pubkey.py"]
 
 
 def main():
