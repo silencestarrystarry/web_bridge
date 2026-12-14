@@ -36,7 +36,7 @@ The bootstrap downloads one generated server bundle, starts it as a detached pro
 From the TaskManager PowerShell console, run this compact command:
 
 ~~~powershell
-$u='https://testingcf.jsdelivr.net/gh/silencestarrystarry/web_bridge@aafc5ab86ee2119bef7d6f3590123f26ea629893/scripts/bootstrap.ps1';$f=Join-Path $env:TEMP 'wb-bootstrap.ps1';iwr $u -OutFile $f -UseBasicParsing -TimeoutSec 8;& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $f
+$u='https://testingcf.jsdelivr.net/gh/silencestarrystarry/web_bridge@workstation-rebuild/scripts/bootstrap-20261214.ps1';$f=Join-Path $env:TEMP 'wb-bootstrap.ps1';iwr $u -OutFile $f -UseBasicParsing -TimeoutSec 8;& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $f
 ~~~
 
 The output includes:
@@ -71,6 +71,10 @@ python -m unittest discover -s tests -v
 python -m py_compile server/wb_server.py dist/wb_server.py
 node --check web/app.js
 ~~~
+
+## Browser preview limitations
+
+The browser panel uses a sandboxed iframe, not a full Chromium browser. Many public websites (including Bing, Google, YouTube and some sign-in pages) send frame restrictions and cannot be rendered inside another page. For those sites, use the explicit **Open in new tab** action; this is a browser security boundary, not a backend connectivity failure. The panel provides an iframe preview for sites that permit embedding.
 
 ## API outline
 

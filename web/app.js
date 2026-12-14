@@ -417,12 +417,38 @@
     } catch (e) { $("#apps-content").textContent = e.message; }
   }
   function renderBrowser() {
-    $("#pane").innerHTML = paneHead("浏览器", "内嵌预览受目标网站 iframe 策略限制；可随时在新标签打开",
-      '<button class="btn" id="browser-new">新标签打开</button>') +
-      '<div class="pane-body"><div class="browser-bar"><input class="field" id="browser-url" value="https://www.google.com" placeholder="https://…"><button class="btn primary" id="browser-go">访问</button></div><iframe class="browser-frame" id="browser-frame" sandbox="allow-forms allow-scripts allow-same-origin allow-popups allow-downloads" referrerpolicy="no-referrer"></iframe></div>';
-    function target() { var value = $("#browser-url").value.trim(); if (!/^https?:\/\//i.test(value)) value = "https://" + value; return value; }
-    $("#browser-go").onclick = function () { $("#browser-frame").src = target(); };
-    $("#browser-new").onclick = function () { window.open(target(), "_blank", "noopener"); };
+    $("#pane").innerHTML = paneHead("浏览器", "网页预览不是完整浏览器：部分网站禁止 iframe，遇到空白页请使用新标签打开",
+      '<button class="btn primary" id="browser-new">在新标签打开</button>') +
+      '<div class="pane-body"><div class="browser-bar"><input class="field" id="browser-url" value="https://www.bing.com" placeholder="输入网址或搜索地址"><button class="btn" id="browser-go">内嵌预览</button><button class="btn primary" id="browser-open">新标签打开</button></div><div class="browser-notice"><strong>关于内嵌预览</strong><span>网站可以通过安全策略禁止第三方页面嵌入。Bing、Google、YouTube 等站点通常需要新标签访问；这不代表云机没有网络。普通网页也可能因登录、Cookie 或脚本策略无法正常显示。</span></div><div class="browser-stage"><div class="browser-blocked" id="browser-blocked" style="display:none"><div class="browser-blocked-icon">↗</div><strong id="browser-blocked-title">该网站不支持内嵌预览</strong><span id="browser-blocked-text">请在新标签页中访问完整网站。</span><button class="btn primary" id="browser-blocked-open">打开网站</button></div><iframe class="browser-frame" id="browser-frame" sandbox="allow-forms allow-scripts allow-same-origin allow-popups allow-downloads" referrerpolicy="no-referrer"></iframe></div></div>';
+    function target() {
+      var value = $("#browser-url").value.trim();
+      if (!/^https?:\/\//i.test(value)) value = "https://" + value;
+      return value;
+    }
+    function isKnownFrameBlocked(value) {
+      try {
+        var host = new URL(value).hostname.toLowerCase();
+        var blocked = ["bing.com", "google.com", "youtube.com", "youtu.be", "github.com", "microsoftonline.com"];
+        return blocked.some(function (domain) { return host === domain || host.endsWith("." + domain); });
+      } catch (_) { return false; }
+    }
+    function openExternal() { window.open(target(), "_blank", "noopener,noreferrer"); }
+    function showBlocked(value) {
+      $("#browser-frame").style.display = "none";
+      $("#browser-blocked").style.display = "flex";
+      $("#browser-blocked-title").textContent = "该站点通常禁止 iframe 嵌入";
+      $("#browser-blocked-text").textContent = value + " 可以在普通浏览器标签页访问，但不能保证在 Web Bridge 页面内部显示。";
+      $("#browser-blocked-open").onclick = openExternal;
+    }
+    $("#browser-go").onclick = function () {
+      var value = target();
+      if (isKnownFrameBlocked(value)) { showBlocked(value); return; }
+      $("#browser-blocked").style.display = "none";
+      $("#browser-frame").style.display = "block";
+      $("#browser-frame").src = value;
+    };
+    $("#browser-new").onclick = openExternal;
+    $("#browser-open").onclick = openExternal;
     $("#browser-url").onkeydown = function (e) { if (e.key === "Enter") $("#browser-go").click(); };
   }
   function renderTaskManager() {
