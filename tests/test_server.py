@@ -12,6 +12,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import unittest
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -99,6 +100,7 @@ class ServerApiTests(unittest.TestCase):
         wb.AUTHORIZED_KEY_LINES = {self.KEY_ID: self.CANONICAL_LINE}
         wb.AUTHORIZED_KEYS_FILE = self.auth_file
         wb.NONCES = {}
+        wb.SERVER_INSTANCE_ID = uuid.uuid4().hex
         wb.AUTH_LOCK = threading.RLock()
         wb.STATIC_ROOT = ROOT
         Path(self.auth_file).write_text(self.CANONICAL_LINE + "\n", encoding="utf-8")
@@ -123,18 +125,22 @@ class ServerApiTests(unittest.TestCase):
                 return exc.code, data
 
     def signed_request(self, path, method="GET", body=None, nonce=None,
-                       timestamp_ms=None, signature_override=None, raw_override=None):
+                       timestamp_ms=None, signature_override=None, raw_override=None,
+                       server_instance=None):
         signed_raw = (b"" if body is None else json.dumps(
             body, ensure_ascii=False, separators=(",", ":")
         ).encode("utf-8"))
         send_raw = raw_override if raw_override is not None else signed_raw
         timestamp_ms = int(time.time() * 1000) if timestamp_ms is None else timestamp_ms
         nonce = nonce or secrets.token_hex(16)
-        canonical = "WB-REQUEST-V1\n%s\n%s\n%s\n%s\n%s\n%s" % (
-            self.KEY_ID, method.upper(), path, timestamp_ms, nonce, hashlib.sha256(signed_raw).hexdigest()
+        server_instance = server_instance or wb.SERVER_INSTANCE_ID
+        canonical = "WB-REQUEST-V1\n%s\n%s\n%s\n%s\n%s\n%s\n%s" % (
+            server_instance, self.KEY_ID, method.upper(), path, timestamp_ms, nonce,
+            hashlib.sha256(signed_raw).hexdigest()
         )
         signature = signature_override or sign(self.PRIVATE, canonical.encode("utf-8"))
         headers = {
+            "X-WB-Server-Instance": server_instance,
             "X-WB-Key-Id": self.KEY_ID,
             "X-WB-Timestamp": str(timestamp_ms),
             "X-WB-Nonce": nonce,
@@ -151,6 +157,7 @@ class ServerApiTests(unittest.TestCase):
         self.assertEqual(health["authMode"], "ssh-p256-ecdsa-sha256")
         self.assertTrue(health["authRequired"])
         self.assertIn("serverTimeMs", health)
+        self.assertEqual(health["instanceId"], wb.SERVER_INSTANCE_ID)
         status, page = self.raw_request("/")
         self.assertEqual(status, 200)
         self.assertIn(b"Web Bridge", page)
@@ -178,6 +185,23 @@ class ServerApiTests(unittest.TestCase):
         status, data = self.signed_request("/api/v1/fs/roots", nonce="41" * 16, timestamp_ms=old_timestamp)
         self.assertEqual(status, 401)
         self.assertIn("timestamp", data["error"])
+
+    def test_old_instance_request_is_rejected_after_server_restart(self):
+        old_instance = wb.SERVER_INSTANCE_ID
+        nonce = "42" * 16
+        timestamp_ms = int(time.time() * 1000)
+        status, first = self.signed_request(
+            "/api/v1/fs/roots", nonce=nonce, timestamp_ms=timestamp_ms,
+            server_instance=old_instance
+        )
+        self.assertEqual(status, 200)
+        wb.SERVER_INSTANCE_ID = uuid.uuid4().hex
+        status, replay = self.signed_request(
+            "/api/v1/fs/roots", nonce=nonce, timestamp_ms=timestamp_ms,
+            server_instance=old_instance
+        )
+        self.assertEqual(status, 409)
+        self.assertIn("server instance changed", replay["error"])
 
     def test_signature_covers_body_and_exact_request_target(self):
         body = {"path":"/tmp/one.txt","content":"first"}

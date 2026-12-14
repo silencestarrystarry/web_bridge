@@ -27,6 +27,7 @@ from pathlib import Path
 
 VERSION = "4.2.0"
 STARTED = time.time()
+SERVER_INSTANCE_ID = uuid.uuid4().hex
 SOURCE_ROOT = Path(__file__).resolve().parent.parent
 STATIC_ROOT = SOURCE_ROOT
 AUTH_LOCK = threading.RLock()
@@ -548,7 +549,7 @@ class BridgeHandler(__import__("http.server", fromlist=["BaseHTTPRequestHandler"
     def _cors(self):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-WB-Key-Id, X-WB-Timestamp, X-WB-Nonce, X-WB-Signature")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-WB-Server-Instance, X-WB-Key-Id, X-WB-Timestamp, X-WB-Nonce, X-WB-Signature")
         self.send_header("Access-Control-Allow-Private-Network", "true")
         self.send_header("Cache-Control", "no-store")
 
@@ -586,8 +587,12 @@ class BridgeHandler(__import__("http.server", fromlist=["BaseHTTPRequestHandler"
         timestamp_text = self.headers.get("X-WB-Timestamp", "")
         nonce = self.headers.get("X-WB-Nonce", "").lower()
         signature_text = self.headers.get("X-WB-Signature", "")
-        if not key_id or not timestamp_text or not nonce or not signature_text:
+        server_instance = self.headers.get("X-WB-Server-Instance", "")
+        if not server_instance or not key_id or not timestamp_text or not nonce or not signature_text:
             self._json(401, {"ok": False, "error": "request signature required; import an authorized private key"})
+            return False
+        if server_instance != SERVER_INSTANCE_ID:
+            self._json(409, {"ok": False, "error": "server instance changed; refresh health and retry"})
             return False
         if not re.fullmatch(r"[0-9a-f]{24}", key_id) or not re.fullmatch(r"[0-9a-f]{32}", nonce):
             self._json(401, {"ok": False, "error": "invalid public-key id or request nonce"})
@@ -605,8 +610,8 @@ class BridgeHandler(__import__("http.server", fromlist=["BaseHTTPRequestHandler"
             self._json(401, {"ok": False, "error": "request timestamp expired"})
             return False
         body_hash = hashlib.sha256(raw_body).hexdigest()
-        canonical = "WB-REQUEST-V1\n%s\n%s\n%s\n%s\n%s\n%s" % (
-            key_id, method.upper(), request_target, timestamp_text, nonce, body_hash
+        canonical = "WB-REQUEST-V1\n%s\n%s\n%s\n%s\n%s\n%s\n%s" % (
+            server_instance, key_id, method.upper(), request_target, timestamp_text, nonce, body_hash
         )
         with AUTH_LOCK:
             public_point = AUTHORIZED_KEYS.get(key_id)
@@ -692,7 +697,7 @@ class BridgeHandler(__import__("http.server", fromlist=["BaseHTTPRequestHandler"
             self._json(200, {
                 "ok": True, "appId": "web-bridge", "version": VERSION,
                 "authRequired": True, "authMode": "ssh-p256-ecdsa-sha256",
-                "pid": os.getpid(), "serverTimeMs": int(time.time() * 1000),
+                "pid": os.getpid(), "serverTimeMs": int(time.time() * 1000), "instanceId": SERVER_INSTANCE_ID,
                 "uptimeSec": int(time.time() - STARTED),
                 "os": "windows" if _is_windows() else "posix",
                 "capabilities": ["filesystem", "terminal", "processes", "apps", "browser", "public-key-auth"]

@@ -31,7 +31,7 @@ Every protected API request is signed by the browser private key. The signed can
 - random 128-bit nonce
 - SHA-256 hash of the exact request body
 
-The server verifies the ECDSA P-256 signature, enforces a 30-second timestamp window, and rejects reused nonces. Nonces are tracked per public key. Public keys can be listed, added, renamed and revoked through signed API calls; changes are persisted in the authorized_keys file.
+The server verifies the ECDSA P-256 signature, enforces a 30-second timestamp window, and rejects reused nonces. Each server start also creates a fresh instance ID that is included in every signed request, so a packet captured before a restart is invalid after the restart even though the in-memory nonce cache has been reset. Nonces are tracked per public key. Public keys can be listed, added, renamed and revoked through signed API calls; changes are persisted in the authorized_keys file.
 
 ### Browser key handoff
 

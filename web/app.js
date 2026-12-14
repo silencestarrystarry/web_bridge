@@ -45,7 +45,7 @@
   var state = {
     baseUrl: initialBaseUrl, deviceKeys: loadDeviceKeys(),
     activeKeyId: localStorage.getItem("wb.activeKeyId") || "",
-    serverClockOffsetMs: 0, serverKeys: null,
+    serverClockOffsetMs: 0, serverInstanceId: "", serverKeys: null,
     tmBaseUrl: localStorage.getItem("wb.tmBaseUrl") || "http://127.0.0.1:59997",
     shell: "ps", cwd: "", active: "commands", selected: "identity", category: "全部",
     search: "", taskId: "", taskSeq: 0, taskRunning: false, taskPoll: false,
@@ -108,11 +108,14 @@
     if (!(method === "GET" && path === "/api/v1/health")) {
       var key = activeDeviceKey();
       if (!key) throw new Error("当前浏览器没有私钥，请先在「部署与授权」生成或导入设备密钥");
+      if (!state.serverInstanceId) await probe();
+      var instanceId = state.serverInstanceId;
       var timestamp = String(Math.floor(Date.now() + state.serverClockOffsetMs));
       var nonce = WBAuth.randomHex(16);
       var bodyHash = WBAuth.sha256Hex(bodyText);
-      var canonical = "WB-REQUEST-V1\n" + key.id + "\n" + method + "\n" + path +
+      var canonical = "WB-REQUEST-V1\n" + instanceId + "\n" + key.id + "\n" + method + "\n" + path +
         "\n" + timestamp + "\n" + nonce + "\n" + bodyHash;
+      headers["X-WB-Server-Instance"] = instanceId;
       headers["X-WB-Key-Id"] = key.id;
       headers["X-WB-Timestamp"] = timestamp;
       headers["X-WB-Nonce"] = nonce;
@@ -123,9 +126,18 @@
   }
   async function api(path, options) {
     options = options || {};
+    async function readResponse(response) {
+      var type = response.headers.get("content-type") || "";
+      return type.indexOf("application/json") >= 0 ? await response.json() : await response.text();
+    }
     var response = await signedFetch(path, options);
-    var type = response.headers.get("content-type") || "";
-    var data = type.indexOf("application/json") >= 0 ? await response.json() : await response.text();
+    var data = await readResponse(response);
+    if (response.status === 409 && String(options.method || "GET").toUpperCase() === "GET" &&
+        data && /server instance changed/.test(data.error || "")) {
+      await probe();
+      response = await signedFetch(path, options);
+      data = await readResponse(response);
+    }
     if (!response.ok || (data && data.ok === false)) throw new Error((data && data.error) || ("HTTP " + response.status));
     return data;
   }
@@ -140,6 +152,7 @@
       var data = await api("/api/v1/health", {signal:timeoutSignal(2500)});
       state.health = data;
       if (data.serverTimeMs) state.serverClockOffsetMs = data.serverTimeMs - Date.now();
+      if (data.instanceId) state.serverInstanceId = data.instanceId;
       return data;
     } catch (error) { state.health = null; throw error; }
   }
@@ -590,7 +603,7 @@
     var bind = $("#deploy-bind") ? $("#deploy-bind").value : "lan";
     var keyArg = keys.join(";");
     var scriptUrl = "https://testingcf.jsdelivr.net/gh/silencestarrystarry/web_bridge@" +
-      DEPLOY_REF + "/scripts/bootstrap-pubkey.ps1?v=pubkey-v2";
+      DEPLOY_REF + "/scripts/bootstrap-pubkey.ps1?v=pubkey-v3";
     var command = "$u=" + psq(scriptUrl) +
       ";$f=Join-Path $env:TEMP 'wb-bootstrap-pubkey.ps1';iwr $u -OutFile $f -UseBasicParsing -TimeoutSec 20;& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $f -Port " +
       port + " -AuthorizedKeys " + psq(keyArg);
