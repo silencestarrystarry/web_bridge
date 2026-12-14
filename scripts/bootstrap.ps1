@@ -51,8 +51,7 @@ try {
 $asset = 'dist/wb_server.py'
 $bases = @(
     $BaseUrl.TrimEnd('/') + '/',
-    'https://fastly.jsdelivr.net/gh/silencestarrystarry/web_bridge@workstation-rebuild/',
-    'https://raw.githubusercontent.com/silencestarrystarry/web_bridge/workstation-rebuild/'
+    'https://fastly.jsdelivr.net/gh/silencestarrystarry/web_bridge@workstation-rebuild/'
 ) | Select-Object -Unique
 $tmp = $server + '.download'
 $downloaded = $false
@@ -62,14 +61,15 @@ foreach ($base in $bases) {
     try {
         $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
         if ($curl) {
-            & curl.exe -fsSL --connect-timeout 5 --max-time 15 --ssl-no-revoke $uri -o $tmp 2>$null
+            & curl.exe -fsSL --connect-timeout 4 --max-time 10 --ssl-no-revoke $uri -o $tmp 2>$null
             if ($LASTEXITCODE -ne 0) { throw 'curl download failed' }
         } else {
-            Invoke-WebRequest -Uri $uri -OutFile $tmp -UseBasicParsing -TimeoutSec 15
+            Invoke-WebRequest -Uri $uri -OutFile $tmp -UseBasicParsing -TimeoutSec 10
         }
         if ((Test-Path -LiteralPath $tmp) -and (Get-Item -LiteralPath $tmp).Length -gt 20000) {
-            $downloaded = $true
-            break
+            $signature = Get-Content -LiteralPath $tmp -TotalCount 1 -ErrorAction SilentlyContinue
+            $bundleText = Get-Content -LiteralPath $tmp -Raw -ErrorAction SilentlyContinue
+            if ($signature -match 'python3' -and $bundleText.Contains('UI_BUNDLE_B64')) { $downloaded = $true; break }
         }
     } catch {}
 }
@@ -102,12 +102,71 @@ $processId = 0
 $method = ''
 try {
     $processClass = [wmiclass]'Win32_Process'
-    $result = $processClass.Create($commandLine, $root, $null)
+    $startupClass = [wmiclass]'Win32_ProcessStartup'
+    $startup = $startupClass.CreateInstance()
+    $startup.ShowWindow = 0
+    $result = $processClass.Create($commandLine, $root, $startup)
     if ($result -and $result.ReturnValue -eq 0 -and $result.ProcessId) {
         $processId = [int]$result.ProcessId
         $method = 'WMI'
     }
 } catch {}
+
+
+if (-not $processId) {
+    # Try a native detached process outside the TaskManager job object.
+    try {
+        if (-not ('WbNativeLauncher' -as [type])) {
+            Add-Type -TypeDefinition @"
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public static class WbNativeLauncher {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct STARTUPINFO {
+        public int cb; public string lpReserved; public string lpDesktop; public string lpTitle;
+        public int dwX; public int dwY; public int dwXSize; public int dwYSize;
+        public int dwXCountChars; public int dwYCountChars; public int dwFillAttribute;
+        public int dwFlags; public short wShowWindow; public short cbReserved2;
+        public IntPtr lpReserved2; public IntPtr hStdInput; public IntPtr hStdOutput; public IntPtr hStdError;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PROCESS_INFORMATION {
+        public IntPtr hProcess; public IntPtr hThread; public int dwProcessId; public int dwThreadId;
+    }
+    [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode, EntryPoint="CreateProcessW")]
+    static extern bool CreateProcessW(string app, StringBuilder command, IntPtr pa, IntPtr ta,
+        bool inherit, uint flags, IntPtr env, string cwd, ref STARTUPINFO startup, out PROCESS_INFORMATION info);
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern bool CloseHandle(IntPtr handle);
+    public static int Spawn(string command, string cwd) {
+        uint[] sets = new uint[] {
+            0x01000000u | 0x00000008u | 0x00000200u | 0x08000000u,
+            0x00000008u | 0x00000200u | 0x08000000u
+        };
+        foreach (uint flags in sets) {
+            STARTUPINFO si = new STARTUPINFO();
+            si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
+            PROCESS_INFORMATION pi;
+            if (CreateProcessW(null, new StringBuilder(command), IntPtr.Zero, IntPtr.Zero,
+                false, flags, IntPtr.Zero, cwd, ref si, out pi)) {
+                CloseHandle(pi.hThread);
+                CloseHandle(pi.hProcess);
+                return pi.dwProcessId;
+            }
+        }
+        return 0;
+    }
+}
+"@
+        }
+        $nativePid = [WbNativeLauncher]::Spawn($commandLine, $root)
+        if ($nativePid -gt 0) {
+            $processId = [int]$nativePid
+            $method = 'CreateProcessW'
+        }
+    } catch {}
+}
 
 if (-not $processId) {
     $process = Start-Process -FilePath $py -ArgumentList $argLine -WorkingDirectory $root -WindowStyle Hidden -RedirectStandardOutput $outLog -RedirectStandardError $errLog -PassThru

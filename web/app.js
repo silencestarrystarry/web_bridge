@@ -435,9 +435,13 @@
   }
   async function refreshStatus() {
     try {
-      var health = await probe(); setConnected(health); state.system = await api("/api/v1/system");
+      var health = await probe(); setConnected(health);
+      if (/Windows/i.test(health.platform)) { var shOption = $("#shell option[value=sh]"); if (shOption) shOption.remove(); }
+      else { $("#shell").value = "sh"; state.shell = "sh"; }
+      if (health.authRequired && !state.token) { toast("服务端在线，但需要在设置中填写配对令牌"); return; }
+      state.system = await api("/api/v1/system");
       toast("状态已刷新"); if (state.active === "home") renderHome();
-    } catch (e) { setConnected(null); toast("服务端不可达：" + e.message); }
+    } catch (e) { setConnected(state.health); toast("服务端状态异常：" + e.message); }
   }
   function termLine(text, cls) {
     var out = $("#term-output"), span = document.createElement("span");

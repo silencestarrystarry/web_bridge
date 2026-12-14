@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import sys
 import tempfile
@@ -57,6 +58,11 @@ class ServerApiTests(unittest.TestCase):
         self.assertTrue(data["ok"])
         self.assertIn("filesystem", data["capabilities"])
 
+    def test_static_entrypoint_is_served(self):
+        status, body = self.request("/", token=False)
+        self.assertEqual(status, 200)
+        self.assertIn(b"Web Bridge", body)
+
     def test_protected_api_requires_token(self):
         status, data = self.request("/api/v1/fs/roots", token=False)
         self.assertEqual(status, 401)
@@ -72,8 +78,12 @@ class ServerApiTests(unittest.TestCase):
         self.assertEqual(data["content"], "hello 世界")
 
     def test_async_command_returns_then_streams_output(self):
+        if sys.platform == "win32":
+            command, shell = "Write-Output 'bridge-ok'", "ps"
+        else:
+            command, shell = "printf 'bridge-ok'", "sh"
         status, started = self.request("/api/v1/commands", "POST",
-                                       {"command": "printf 'bridge-ok'", "shell": "sh",
+                                       {"command": command, "shell": shell,
                                         "cwd": self.temp.name, "timeoutSec": 10})
         self.assertEqual(status, 202)
         task_id = started["taskId"]
@@ -88,6 +98,17 @@ class ServerApiTests(unittest.TestCase):
                 time.sleep(0.1)
         self.assertEqual(task_status, "done")
         self.assertIn("bridge-ok", output)
+
+    def test_generated_bundle_contains_ui_assets(self):
+        bundle_path = ROOT / "dist" / "wb_server.py"
+        spec = importlib.util.spec_from_file_location("wb_dist_bundle", str(bundle_path))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        bundle = module._ui_bundle()
+        self.assertIn("index.html", bundle)
+        self.assertIn("web/app.css", bundle)
+        self.assertIn("web/app.js", bundle)
+        self.assertIn("Web Bridge", bundle["index.html"])
 
 
 if __name__ == "__main__":

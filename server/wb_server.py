@@ -137,9 +137,10 @@ def _build_process_args(command, shell):
         fd, path = tempfile.mkstemp(prefix="wb_", suffix=".ps1")
         os.close(fd)
         prelude = (
-            "[Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)\r\n"
-            "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)\r\n"
-            "$OutputEncoding = New-Object System.Text.UTF8Encoding($false)\r\n"
+            "$utf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false\r\n"
+            "[Console]::InputEncoding = $utf8\r\n"
+            "[Console]::OutputEncoding = $utf8\r\n"
+            "$OutputEncoding = $utf8\r\n"
         )
         body = (prelude + command).replace("\r\n", "\n").replace("\n", "\r\n")
         Path(path).write_bytes(b"\xef\xbb\xbf" + body.encode("utf-8"))
