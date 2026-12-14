@@ -568,7 +568,7 @@
         "\n\n这通常是浏览器 CORS / 混合内容 / Private Network Access 限制。请在 TaskManager 原生交互环境执行，或先打开同源服务端页面。";
     }
   }
-  var DEPLOY_REF = "PUBKEY_COMMIT_REF";
+  var DEPLOY_REF = "workstation-rebuild";
   function deploymentKeys() {
     var source = state.serverKeys && state.serverKeys.length ? state.serverKeys : state.deviceKeys;
     var seen = {};
@@ -590,7 +590,7 @@
     var bind = $("#deploy-bind") ? $("#deploy-bind").value : "lan";
     var keyArg = keys.join(";");
     var scriptUrl = "https://testingcf.jsdelivr.net/gh/silencestarrystarry/web_bridge@" +
-      DEPLOY_REF + "/scripts/bootstrap-pubkey.ps1";
+      DEPLOY_REF + "/scripts/bootstrap-pubkey.ps1?v=pubkey-v2";
     var command = "$u=" + psq(scriptUrl) +
       ";$f=Join-Path $env:TEMP 'wb-bootstrap-pubkey.ps1';iwr $u -OutFile $f -UseBasicParsing -TimeoutSec 20;& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $f -Port " +
       port + " -AuthorizedKeys " + psq(keyArg);
