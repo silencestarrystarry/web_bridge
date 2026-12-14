@@ -1,5 +1,5 @@
 import { escapeHtml, formatBytes, formatUnixTime, showToast } from "./dom.js";
-import { agentGet, agentPost, getAgentDownloadUrl } from "../core/transport.js";
+import { agentGet, agentPost, downloadAgentFile } from "../core/transport.js";
 
 const TEXT_EXTS = new Set([
   ".txt", ".md", ".json", ".toml", ".yaml", ".yml", ".ini", ".cfg", ".conf", ".log", ".env",
@@ -311,7 +311,7 @@ export function createFilesView({ container, store, onRunInTerminal, onOpenTermi
                                   <td style="text-align:right;white-space:nowrap">
                                     ${canEdit ? `<button type="button" class="btn btn-ghost btn-xs" data-edit-idx="${idx}">✏️ 编辑</button>` : ""}
                                     ${canRun ? `<button type="button" class="btn btn-primary btn-xs" data-run-idx="${idx}">▶ 运行</button>` : ""}
-                                    ${!e.isDir ? `<a class="btn btn-ghost btn-xs" href="${escapeHtml(getAgentDownloadUrl(s.agentBaseUrl, s.agentToken, e.path))}" target="_blank">⬇</a>` : ""}
+                                    ${!e.isDir ? `<button type="button" class="btn btn-ghost btn-xs" data-download-idx="${idx}" title="安全下载">⬇</button>` : ""}
                                     <button type="button" class="btn btn-ghost btn-xs" data-ren-idx="${idx}" title="重命名">✎</button>
                                     <button type="button" class="btn btn-ghost btn-xs" data-del-idx="${idx}" title="删除" style="color:#dc2626">🗑</button>
                                   </td>
@@ -437,6 +437,19 @@ export function createFilesView({ container, store, onRunInTerminal, onOpenTermi
       btn.onclick = () => {
         const entry = visibleEntries[Number(btn.getAttribute("data-run-idx"))];
         if (entry) runFileEntry(entry);
+      };
+    });
+
+    container.querySelectorAll("[data-download-idx]").forEach((btn) => {
+      btn.onclick = async () => {
+        const entry = visibleEntries[Number(btn.getAttribute("data-download-idx"))];
+        if (!entry || entry.isDir) return;
+        try {
+          const result = await downloadAgentFile(s.agentBaseUrl, s.agentToken, entry.path);
+          showToast("下载已开始: " + result.filename);
+        } catch (err) {
+          showToast("下载失败: " + err.message);
+        }
       };
     });
 
