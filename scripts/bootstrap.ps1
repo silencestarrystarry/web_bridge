@@ -47,35 +47,84 @@ try {
     }
 } catch {}
 
-# Download exactly one self-contained server bundle, not a directory of loose assets.
-$asset = 'dist/wb_server.py'
-$bases = @(
-    $BaseUrl.TrimEnd('/') + '/',
-    'https://fastly.jsdelivr.net/gh/silencestarrystarry/web_bridge@workstation-rebuild/'
+# Download the standalone server. Prefer branch URLs on the China-friendly mirror;
+# use immutable commit URLs on the official CDN / GitHub as fallbacks.
+$asset = 'dist/wb_server-20261214.py'
+$assetRef = '073c307e47da403ad84ed1cdfb474960f56ed462'
+$branch = 'workstation-rebuild'
+$urls = @(
+    ($BaseUrl.TrimEnd('/') + '/' + $asset),
+    ('https://testingcf.jsdelivr.net/gh/silencestarrystarry/web_bridge@' + $branch + '/' + $asset),
+    ('https://fastly.jsdelivr.net/gh/silencestarrystarry/web_bridge@' + $branch + '/' + $asset),
+    ('https://cdn.jsdelivr.net/gh/silencestarrystarry/web_bridge@' + $assetRef + '/' + $asset),
+    ('https://gcore.jsdelivr.net/gh/silencestarrystarry/web_bridge@' + $assetRef + '/' + $asset),
+    ('https://raw.githubusercontent.com/silencestarrystarry/web_bridge/' + $assetRef + '/' + $asset),
+    ('https://silencestarrystarry.github.io/web_bridge/' + $asset)
 ) | Select-Object -Unique
 $tmp = $server + '.download'
 $downloaded = $false
-foreach ($base in $bases) {
-    $uri = $base + $asset
+$downloadErrors = New-Object System.Collections.Generic.List[string]
+$curl = Get-Command curl.exe -ErrorAction SilentlyContinue
+
+foreach ($uri in $urls) {
     Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
-    try {
-        $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
-        if ($curl) {
-            & curl.exe -fsSL --connect-timeout 4 --max-time 10 --ssl-no-revoke $uri -o $tmp 2>$null
-            if ($LASTEXITCODE -ne 0) { throw 'curl download failed' }
+    $transferOk = $false
+
+    if ($curl) {
+        try {
+            $curlOutput = & $curl.Source --location --fail --silent --show-error --connect-timeout 5 --max-time 18 $uri --output $tmp 2>&1
+            $curlCode = $LASTEXITCODE
+            if ($curlCode -eq 0) {
+                $transferOk = $true
+            } else {
+                $detail = ($curlOutput | Out-String).Trim()
+                $downloadErrors.Add(("curl exit {0}: {1}" -f $curlCode, $detail))
+            }
+        } catch {
+            $downloadErrors.Add(("curl exception: " + $_.Exception.Message))
+        }
+    }
+
+    # Always try the PowerShell transport after a curl failure.
+    if (-not $transferOk) {
+        try {
+            Invoke-WebRequest -Uri $uri -OutFile $tmp -UseBasicParsing -TimeoutSec 18
+            $transferOk = $true
+        } catch {
+            $downloadErrors.Add(("IWR: " + $_.Exception.Message))
+        }
+    }
+
+    if ($transferOk -and (Test-Path -LiteralPath $tmp)) {
+        $length = (Get-Item -LiteralPath $tmp).Length
+        if ($length -gt 20000) {
+            try {
+                $signature = Get-Content -LiteralPath $tmp -TotalCount 1 -Encoding UTF8 -ErrorAction Stop
+                $bundleText = [System.IO.File]::ReadAllText($tmp, [System.Text.Encoding]::UTF8)
+                if ($signature -match 'python3' -and $bundleText.Contains('UI_BUNDLE_B64 = "')) {
+                    $downloaded = $true
+                    Write-Output ("WB_DOWNLOAD_SOURCE={0}" -f $uri)
+                    Write-Output ("WB_DOWNLOAD_BYTES={0}" -f $length)
+                    break
+                }
+                $preview = $bundleText.Substring(0, [Math]::Min(160, $bundleText.Length)).Replace([char]13, " ").Replace([char]10, " ")
+                $downloadErrors.Add(("Validation failed ({0} bytes): {1}" -f $length, $preview))
+            } catch {
+                $downloadErrors.Add(("Validation exception: " + $_.Exception.Message))
+            }
         } else {
-            Invoke-WebRequest -Uri $uri -OutFile $tmp -UseBasicParsing -TimeoutSec 10
+            $downloadErrors.Add(("Downloaded file too small ({0} bytes) from {1}" -f $length, $uri))
         }
-        if ((Test-Path -LiteralPath $tmp) -and (Get-Item -LiteralPath $tmp).Length -gt 20000) {
-            $signature = Get-Content -LiteralPath $tmp -TotalCount 1 -ErrorAction SilentlyContinue
-            $bundleText = Get-Content -LiteralPath $tmp -Raw -ErrorAction SilentlyContinue
-            if ($signature -match 'python3' -and $bundleText.Contains('UI_BUNDLE_B64')) { $downloaded = $true; break }
-        }
-    } catch {}
+    }
 }
+
 if (-not $downloaded) {
-    Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
-    throw 'Could not download the standalone server bundle. Check CDN/network access and retry.'
+    Write-Output 'WB_DOWNLOAD_FAILED=1'
+    foreach ($entry in $downloadErrors) { Write-Output ("WB_DOWNLOAD_ERROR={0}" -f $entry) }
+    if (Test-Path -LiteralPath $tmp) {
+        Write-Output ("WB_FAILED_FILE={0}" -f $tmp)
+    }
+    throw 'Could not download a valid standalone server bundle. See WB_DOWNLOAD_ERROR lines above.'
 }
 Move-Item -LiteralPath $tmp -Destination $server -Force
 
@@ -175,6 +224,22 @@ if (-not $processId) {
 }
 
 Write-Output 'WB_START_REQUEST_ACCEPTED=1'
+
+$healthOk = $false
+for ($i = 0; $i -lt 5; $i++) {
+    Start-Sleep -Milliseconds 200
+    try {
+        $health = Invoke-RestMethod -Uri ("http://127.0.0.1:{0}/api/v1/health" -f $Port) -TimeoutSec 1
+        if ($health.ok) { $healthOk = $true; break }
+    } catch {}
+}
+if ($healthOk) {
+    Write-Output 'WB_HEALTH=OK'
+} else {
+    Write-Output 'WB_HEALTH=PENDING'
+    if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 12 }
+    if (Test-Path -LiteralPath $errLog) { Get-Content -LiteralPath $errLog -Tail 12 }
+}
 Write-Output ("WB_PID={0}" -f $processId)
 Write-Output ("WB_METHOD={0}" -f $method)
 Write-Output ("WB_URL_PC=http://127.0.0.1:{0}/" -f $Port)

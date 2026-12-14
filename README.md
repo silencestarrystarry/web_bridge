@@ -31,12 +31,12 @@ Then open http://10.0.2.2:18999/ inside MuMu and enter the token in Settings. A 
 
 ## TaskManager one-click bootstrap
 
-The bootstrap downloads one generated server bundle, starts it as a detached process and immediately returns PID, URLs, token and log path. It does not synchronously wait for a long-running server process.
+The bootstrap downloads one generated server bundle, starts it as a detached process and immediately returns PID, URLs, token and log path. The `bootstrap-20261214.ps1` entrypoint is a new path to avoid stale CDN cache entries. CDN branch paths are used on the China-friendly mirror; immutable commit URLs and GitHub Raw are fallback sources. It does not synchronously wait for a long-running server process.
 
 From the TaskManager PowerShell console, run this compact command:
 
 ~~~powershell
-$u='https://testingcf.jsdelivr.net/gh/silencestarrystarry/web_bridge@workstation-rebuild/scripts/bootstrap.ps1';$f=Join-Path $env:TEMP 'wb-bootstrap.ps1';iwr $u -OutFile $f -UseBasicParsing -TimeoutSec 8;& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $f
+$u='https://testingcf.jsdelivr.net/gh/silencestarrystarry/web_bridge@workstation-rebuild/scripts/bootstrap-20261214.ps1';$f=Join-Path $env:TEMP 'wb-bootstrap.ps1';iwr $u -OutFile $f -UseBasicParsing -TimeoutSec 20;& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $f
 ~~~
 
 The output includes:
@@ -72,6 +72,10 @@ python -m py_compile server/wb_server.py dist/wb_server.py
 node --check web/app.js
 ~~~
 
+## Browser preview limitations
+
+The browser panel uses a sandboxed iframe, not a full Chromium browser. Many public websites (including Bing, Google, YouTube and some sign-in pages) send frame restrictions and cannot be rendered inside another page. For those sites, use the explicit **Open in new tab** action; this is a browser security boundary, not a backend connectivity failure. The panel provides an iframe preview for sites that permit embedding.
+
 ## API outline
 
 | Method | Endpoint | Purpose |
@@ -98,6 +102,17 @@ node --check web/app.js
 ## Security
 
 The agent can execute commands and manipulate files with the permissions of the account that starts it. Keep it on loopback unless remote access is required. Remote binding requires a token; do not expose the port to the public internet. The TaskManager compatibility console is a separate, legacy high-privilege path and should only be used on a trusted local host. Browser CORS policy is not authentication.
+
+## GitHub Pages static shell
+
+The static front-end is mirrored on the gh-pages branch. To activate the Pages URL, perform the one-time repository setting:
+
+1. Open Settings → Pages.
+2. Under Build and deployment, choose Deploy from a branch.
+3. Select branch gh-pages and folder /(root), then Save.
+4. The expected URL is https://silencestarrystarry.github.io/web_bridge/.
+
+The connected GitHub App can push the branch but cannot create or enable a Pages site through repository settings. The static Pages page is a launcher / preview; for filesystem and terminal access, start the native agent and open its same-origin URL (127.0.0.1 or 10.0.2.2). This avoids cross-origin HTTPS-to-private-HTTP browser restrictions.
 
 ## Current scope
 
