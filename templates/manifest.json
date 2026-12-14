@@ -1,0 +1,27 @@
+{
+  "version": "2.0.0",
+  "updatedAt": "2026-12-05",
+  "groups": [
+    {
+      "id": "quick-ops",
+      "name": "常用速执",
+      "icon": "⚡",
+      "description": "高频系统查看与免粘贴快捷操作，单击即执行",
+      "file": "./quick-ops.json"
+    },
+    {
+      "id": "mumu-bridge",
+      "name": "云机 × MuMu 联动",
+      "icon": "📱",
+      "description": "模拟器与云机跨端剪贴板同步、ADB 管控与端口联动",
+      "file": "./mumu-bridge.json"
+    },
+    {
+      "id": "process-service",
+      "name": "进程与网络排障",
+      "icon": "🛠️",
+      "description": "参数化端口查询、进程检索与服务管控（自动转义防注入）",
+      "file": "./process-service.json"
+    }
+  ]
+}

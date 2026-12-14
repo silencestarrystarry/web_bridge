@@ -1,0 +1,80 @@
+{
+  "groupId": "mumu-bridge",
+  "templates": [
+    {
+      "id": "clip-get",
+      "title": "读取云机剪贴板",
+      "subtitle": "在 MuMu 内一键拉取云机桌面复制的文本/链接/口令，免去跨端粘贴烦恼",
+      "api": "ps-exec",
+      "tags": ["剪贴板", "跨端神器"],
+      "command": "$c = Get-Clipboard -Raw; if ([string]::IsNullOrEmpty($c)) { '<云机剪贴板为空>' } else { $c }"
+    },
+    {
+      "id": "clip-set",
+      "title": "写入文本到云机剪贴板",
+      "subtitle": "从网页/模拟器直接把文本推送到云机系统剪贴板",
+      "api": "ps-exec",
+      "tags": ["剪贴板", "跨端神器"],
+      "params": [
+        {
+          "key": "text",
+          "label": "要写入云机剪贴板的内容",
+          "type": "text",
+          "default": "",
+          "placeholder": "输入任意文本、URL 或命令..."
+        }
+      ],
+      "command": "Set-Clipboard -Value {{ps:text}}; '已成功写入云机剪贴板（长度: ' + ({{ps:text}}).Length + ' 字符）'"
+    },
+    {
+      "id": "clip-exec",
+      "title": "直接执行云机剪贴板中的命令",
+      "subtitle": "在云机复制好长命令后，MuMu 端无需粘贴，点此直接作为 PowerShell 脚本执行",
+      "api": "ps-exec",
+      "confirm": true,
+      "tags": ["剪贴板", "免粘贴"],
+      "command": "$cmd = Get-Clipboard -Raw; if ([string]::IsNullOrWhiteSpace($cmd)) { throw '云机剪贴板为空，没有可执行的命令' }; Write-Output ('>>> 正在执行剪贴板命令: ' + $cmd + \"`n\" + ('-' * 48)); Invoke-Expression $cmd | Out-String"
+    },
+    {
+      "id": "mumu-detect-processes",
+      "title": "检测 MuMu 模拟器与 ADB 状态",
+      "subtitle": "自动查找云机上运行中的 MuMu 进程、安装路径及 ADB 连接设备",
+      "api": "ps-exec",
+      "tags": ["MuMu", "ADB"],
+      "command": "$procs = Get-Process | Where-Object { $_.Name -match 'MuMu|Nemu|adb' } | Select-Object Name, Id, @{N='Mem(MB)';E={[math]::Round($_.WorkingSet64/1MB,1)}}, Path; Write-Output '=== MuMu / ADB 相关进程 ==='; if ($procs) { $procs | Format-Table -AutoSize | Out-String } else { '未检测到运行中的 MuMu / ADB 进程' }; $adb = ($procs | Where-Object { $_.Name -eq 'adb' -and $_.Path } | Select-Object -First 1).Path; if (-not $adb) { $adb = (Get-Command adb -ErrorAction SilentlyContinue).Source }; if ($adb) { Write-Output ('=== ADB Devices (' + $adb + ') ==='); & $adb devices -l | Out-String }"
+    },
+    {
+      "id": "mumu-adb-command",
+      "title": "通过云机 ADB 控制模拟器",
+      "subtitle": "自动定位云机或 MuMu 自带 adb.exe 执行常用安卓调试指令",
+      "api": "ps-exec",
+      "tags": ["MuMu", "ADB"],
+      "params": [
+        {
+          "key": "adbEndpoint",
+          "label": "ADB 目标端口",
+          "type": "select",
+          "default": "127.0.0.1:16384",
+          "options": [
+            { "label": "MuMu 12 默认 (127.0.0.1:16384)", "value": "127.0.0.1:16384" },
+            { "label": "MuMu 6 默认 (127.0.0.1:7555)", "value": "127.0.0.1:7555" },
+            { "label": "默认已连接设备 (不指定 -s)", "value": "auto" }
+          ]
+        },
+        {
+          "key": "subCmd",
+          "label": "ADB 操作",
+          "type": "select",
+          "default": "top-activity",
+          "options": [
+            { "label": "查看当前前台应用包名/Activity", "value": "top-activity" },
+            { "label": "连接 ADB 端口 (adb connect)", "value": "connect" },
+            { "label": "列出第三方已安装应用 (-3)", "value": "packages-3rd" },
+            { "label": "查看安卓系统属性与 Android 版本", "value": "device-info" }
+          ]
+        }
+      ],
+      "command": "$adb = (Get-Process adb -ErrorAction SilentlyContinue | Where-Object Path | Select-Object -First 1).Path; if (-not $adb) { $adb = (Get-Command adb -ErrorAction SilentlyContinue).Source }; if (-not $adb) { $candidates = Get-ChildItem -Path 'C:\\Program Files\\Netease','D:\\Program Files\\Netease' -Filter 'adb.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1; if ($candidates) { $adb = $candidates.FullName } }; if (-not $adb) { throw '未找到 adb.exe，请确认 MuMu 已启动或 adb 在 PATH 中' }; $target = {{ps:adbEndpoint}}; $act = {{ps:subCmd}}; if ($act -eq 'connect' -and $target -ne 'auto') { & $adb connect $target | Out-String } else { $sArgs = if ($target -ne 'auto') { @('-s', $target) } else { @() }; switch ($act) { 'top-activity' { & $adb @sArgs shell dumpsys window | Select-String 'mCurrentFocus|mFocusedApp' | Out-String } 'packages-3rd' { & $adb @sArgs shell pm list packages -3 | Out-String } 'device-info' { & $adb @sArgs shell 'echo Model:$(getprop ro.product.model) Android:$(getprop ro.build.version.release) ABI:$(getprop ro.product.cpu.abi)' | Out-String } default { & $adb devices -l | Out-String } } }"
+    }
+  ]
+}

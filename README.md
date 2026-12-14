@@ -1,59 +1,176 @@
-# Web Bridge v2
+# Web Bridge v2 · 模块化本地命令工作台
 
-模块化本地命令工作台，包含环境配置、命令模板、自由终端、执行历史、网络诊断与多 CDN 启动器。
+Web Bridge v2 是一个静态前端工作台，通过用户当前浏览器访问已经运行的本地执行接口。项目不提供远程服务器，也不把本地执行服务部署到公网。
 
-## 项目结构
+> 本 README 不记录本地 IP、主机名、接口端口或具体网络地址。环境地址只保存在 `config/endpoints.json`，需要调整时请修改该配置文件。
 
-- `index.html`：GitHub Pages 独立入口。
-- `bridge-mini.js`：旧 Web Maker 固定入口的兼容加载器。
-- `src/boot.js`：解析最新提交并加载模块，支持 CDN 备用节点。
-- `src/main.js`：工作台生命周期与界面组装。
-- `src/core/`：状态管理、模板引擎、HTTP 传输。
-- `src/ui/`：环境栏、命令模板、自由终端与历史记录。
-- `config/endpoints.json`：本地环境地址及接口协议配置。
-- `templates/`：可扩展的 JSON 命令模板。
-- `styles/`：工作台样式。
-- `scripts/test.js`：静态检查与接口契约测试。
+## 1. 固定入口与兼容策略
 
-本地接口的具体 IP、主机名和端口只放在运行配置中，不在 README 中公开。
+现有 Web Maker HTML 骨架、JS 加载器参数和已经生成的短链接保持不变。仓库根目录的 `bridge-mini.js` 是兼容入口：
 
-## 固定入口原则
+1. 查询 GitHub `main` 分支最新 Commit SHA。
+2. 将 SHA 传递给 `src/boot.js`，避免启动器重复查询。
+3. 从多个 jsDelivr 镜像尝试加载同一提交版本的 v2 文件。
+4. 若 GitHub API 不可用，才退回分支引用；分支引用可能受 CDN 缓存影响。
 
-既有 Web Maker HTML 骨架和固定 JS 加载器参数保持不变。旧入口加载 `bridge-mini.js`，由兼容加载器解析 GitHub 最新提交并启动 v2。后续功能更新应修改仓库文件，不要求重新生成 Web Maker URL 或短链接。
+固定 HTML 骨架继续使用：
 
-GitHub Pages 独立入口可用于不适合跨源 iframe 的浏览器环境。实际本地网络访问仍取决于浏览器权限、CORS、页面安全上下文和宿主服务配置。
+```html
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<div id="app">Loading...</div>
+```
 
-## 接口协议
+Web Maker 的固定加载器只负责加载 `bridge-mini.js`。日常功能更新不需要重新生成 Web Maker URL 或短链接。
 
-默认同步执行接口：
+## 2. 项目结构
 
-- Method: `POST`
-- Path: `/v1/taskmanager/exec`
-- Query: `shell=ps&output=json`
-- Content-Type: `text/plain`
-- Body: 命令原文
-- Response: JSON
+```text
+web_bridge/
+├── index.html                  # GitHub Pages / 本地静态服务入口
+├── bridge-mini.js              # 旧 Web Maker URL / 短链接兼容入口
+├── package.json                # 无第三方依赖的测试命令
+├── config/
+│   └── endpoints.json          # 环境地址与接口协议配置
+├── templates/
+│   ├── manifest.json           # 模板分类清单
+│   ├── quick-ops.json          # 常用系统与文件巡检
+│   ├── mumu-bridge.json        # 剪贴板与 ADB 联动
+│   └── process-service.json    # 进程、网络与服务排障
+├── src/
+│   ├── boot.js                 # SHA 解析、CDN 加载与失败切换
+│   ├── main.js                 # 工作台生命周期、状态协调与热更新
+│   ├── core/
+│   │   ├── state.js            # 本地状态、偏好、历史和自定义模板
+│   │   ├── transport.js        # 请求构造、同步执行与浏览器诊断
+│   │   └── template-engine.js  # 参数校验与命令模板编译
+│   └── ui/
+│       ├── dom.js              # DOM、复制与提示工具
+│       ├── endpoint-bar.js     # 环境选择、连通检测和独立页面提示
+│       ├── template-panel.js   # 模板分类、参数编辑和模板管理
+│       └── console-panel.js    # 自由终端、输出和历史记录
+├── styles/
+│   └── workbench.css           # 桌面与移动端样式
+└── tests/
+    └── core.test.js            # 核心逻辑与模板回归测试
+```
 
-使用同步 `exec`，不使用会重复触发的 `async_exec`。
+## 3. 部署
 
-## 更新与缓存
+### GitHub Pages（推荐用于独立页面）
 
-启动器通过 GitHub API 解析提交 SHA，并使用不可变提交地址加载资源。多个 CDN 节点会进行探测；样式或主模块加载失败时会尝试备用节点。GitHub Pages 同源入口可作为备用资源源。
+1. 打开仓库 Settings → Pages。
+2. 在 Build and deployment 中选择 Deploy from a branch。
+3. 选择 `main` 分支和仓库根目录 `/`，保存。
+4. 等待 GitHub Pages 完成首次部署。
+5. 使用仓库对应的 GitHub Pages 地址打开工作台；可以为该地址生成书签或短链接。
 
-更新传播时间受 GitHub API、CDN 节点和网络状态影响，不承诺固定秒级生效。
+独立顶层页面可避开 Web Maker 预览 iframe 的一部分嵌入策略限制。它仍然需要浏览器允许网页访问本地网络；GitHub Pages 不会替本地服务授予权限，也不会绕过 CORS。
 
-## 开发与测试
+### Web Maker 固定短链接
 
-需要 Node.js 20 或兼容版本：
+旧入口由 `bridge-mini.js` 兼容。部署新版本后，jsDelivr 对 `@main` 分支的缓存可能导致兼容入口暂时仍返回旧文件。缓存过期后，入口会解析最新 SHA，并加载该提交对应的 v2 资源。
 
-```sh
+请不要为了更新 v2 功能而修改固定 HTML 骨架、Web Maker JS 加载器参数或短链接。
+
+### 本地开发
+
+在项目根目录运行静态文件服务器：
+
+```powershell
+python -m http.server 8090
+```
+
+然后打开本地静态服务地址。不要直接通过 `file://` 打开，因为浏览器通常会限制本地 ES Module 和资源加载。
+
+## 4. 环境与接口配置
+
+所有运行环境和接口协议集中在 `config/endpoints.json`：
+
+- `environments`：浏览器环境与目标服务地址。
+- `autoDetectEnvironment`：是否根据 User-Agent 自动选择环境。
+- `apis`：请求方法、路径、查询参数、请求头、Body 模式和响应字段映射。
+- `defaultApi`：默认接口。
+
+页面提供「自动识别」、环境手动选择和自定义地址。自动识别会在每次启动时重新判断；手动选择会保存为用户偏好，直到再次选择自动识别。
+
+当前同步命令接口使用 `POST`、`text/plain` 原始命令正文，并读取 JSON 响应。请求在用户点击处理函数内同步发起，不使用周期性 `async_exec`。
+
+## 5. 命令模板
+
+模板由 `templates/manifest.json` 组织，每个分类文件保存一组模板。新增模板时，先声明参数，再编写命令：
+
+```json
+{
+  "id": "list-folder",
+  "title": "列出目录",
+  "api": "ps-exec",
+  "params": [
+    {
+      "key": "folder",
+      "label": "目录路径",
+      "type": "text",
+      "default": "C:\\Work"
+    }
+  ],
+  "command": "Get-ChildItem -LiteralPath {{ps:folder}} | Out-String"
+}
+```
+
+占位符规则：
+
+- `{{ps:key}}`：作为 PowerShell 单引号字符串插入，内部单引号会转义。
+- `{{num:key}}`：转换为数值并进行参数边界校验。
+- `{{key}}`：数字参数按数字处理；具有选项白名单的 `select` 参数按白名单原样插入；文本参数默认使用 PowerShell 单引号转义。
+- `{{raw:key}}`：只允许用于具有明确选项白名单的 `select` 参数。
+- 未声明的参数会报错，不会静默插入空字符串。
+
+高风险模板可使用 `confirm: true` 或 `confirmWhen` 配置二次点击确认。自由终端要求用户勾选执行确认；从自由终端保存的自定义模板也默认要求确认。
+
+## 6. 浏览器与本地网络
+
+- MuMu / Android 与桌面浏览器的目标地址不同，自动识别结果可以手动覆盖。
+- `POST` + `Content-Type: text/plain` 保持与已验证请求一致，不额外添加 `targetAddressSpace`。
+- HTTPS 页面访问 HTTP 本地服务时，浏览器可能要求本地网络访问授权。
+- 若工作台运行在跨源 iframe 中，外层页面的 Permissions-Policy 可能限制本地网络请求。子页面不能自行修改父页面策略；遇到失败时，优先通过 GitHub Pages 独立顶层页面对照测试。
+- `Failed to fetch` 是浏览器通用错误，不能单凭该错误区分 CORS、权限策略、混合内容、DNS 或连接失败。工作台会展示页面 Origin、目标 Origin、安全上下文、iframe 和权限策略诊断信息。
+
+## 7. 更新机制
+
+1. 修改需要更新的源文件。
+2. 提交到 `main` 分支。
+3. `bridge-mini.js` 兼容入口解析最新 Commit SHA。
+4. 启动器优先加载 SHA 固定版本的资源，并在资源实际加载失败时切换 CDN 镜像。
+5. 模板和接口配置可在工作台中单独热更新；代码更新使用「拉取最新代码」。
+
+GitHub API 可能遇到网络失败或速率限制；此时兼容入口会退回分支引用，不能保证每次都即时更新。SHA 固定资源不会因分支变化而改变。
+
+## 8. 测试
+
+项目不依赖第三方 npm 包，使用 Node.js 内置测试运行器：
+
+```powershell
 npm test
 ```
 
-本地静态预览可使用任意静态文件服务器。具体本地访问地址由开发环境决定。
+测试覆盖：
 
-## 安全说明
+- 环境识别与地址规范化。
+- 同步 `exec` 请求结构及 `text/plain` Body。
+- JSON 响应解析。
+- PowerShell 参数转义、数值边界和 select 白名单。
+- 高风险模板确认规则。
+- 仓库内全部默认模板的编译。
+- 请求在函数返回前同步发起。
 
-自由终端会执行用户输入的本地命令，每次执行前必须勾选确认框；标记为高风险的模板可要求再次确认。不要在不可信网页中加载本工作台，也不要在公开仓库中放置密码、访问令牌或其他秘密。
+自动化测试不能代替真实浏览器测试。GitHub Actions 在相关源文件变更时运行同一套测试。GitHub Pages、Web Maker iframe、桌面 Chrome/Edge 和 MuMu 浏览器仍需分别验证。
 
-CORS 不是鉴权机制。高权限本地执行服务应限制监听范围、校验来源并增加配对认证，不要暴露到公网。
+## 9. 安全注意事项
+
+本项目的本地执行接口具有执行系统命令的能力。前端确认框不是服务端鉴权，也不能阻止其他网页直接请求未受保护的本地接口。
+
+- 不要把本地执行服务暴露到公网。
+- 本地服务应自行实施来源限制、配对认证或其他访问控制；CORS 不是认证机制。
+- 不要在公开仓库提交访问令牌、密码或个人文件内容。
+- 自由终端只执行自己理解且信任的命令；历史记录保存在当前浏览器本地。
+- `clip-exec` 等从剪贴板读取并执行内容的模板属于高风险操作，执行前必须核对剪贴板内容。

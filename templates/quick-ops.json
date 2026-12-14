@@ -1,0 +1,83 @@
+{
+  "groupId": "quick-ops",
+  "templates": [
+    {
+      "id": "sys-identity",
+      "title": "当前身份与主机概况",
+      "subtitle": "查看执行账户、计算机名、系统开机时长与当前工作目录",
+      "api": "ps-exec",
+      "tags": ["巡检", "高频"],
+      "command": "[PSCustomObject]@{ User = (whoami); Host = $env:COMPUTERNAME; Pwd = (Get-Location).Path; UptimeHours = [math]::Round(((Get-Date) - (Get-CimInstance Win32_OperatingSystem).LastBootUpTime).TotalHours, 2); Time = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') } | Format-List | Out-String"
+    },
+    {
+      "id": "sys-network-ip",
+      "title": "云机网卡与 IPv4 地址",
+      "subtitle": "列出所有活动网卡、局域网 IP 及网关，便于核对宿主机地址",
+      "api": "ps-exec",
+      "tags": ["网络", "IP"],
+      "command": "Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -ne '127.0.0.1' } | Select-Object InterfaceAlias, IPAddress, PrefixLength | Format-Table -AutoSize | Out-String"
+    },
+    {
+      "id": "sys-resource-top",
+      "title": "CPU / 内存资源快照",
+      "subtitle": "查看云机当前可用内存与内存占用前 10 的进程",
+      "api": "ps-exec",
+      "tags": ["性能", "监控"],
+      "command": "$os = Get-CimInstance Win32_OperatingSystem; Write-Output (\"总内存: {0:N1} GB | 可用内存: {1:N1} GB`n\" -f ($os.TotalVisibleMemorySize/1MB), ($os.FreePhysicalMemory/1MB)); Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 10 Name, Id, @{N='Mem(MB)';E={[math]::Round($_.WorkingSet64/1MB,1)}}, CPU | Format-Table -AutoSize | Out-String"
+    },
+    {
+      "id": "sys-list-dir",
+      "title": "浏览指定目录文件",
+      "subtitle": "无需打开资源管理器，快速列出指定路径下的最新文件",
+      "api": "ps-exec",
+      "tags": ["文件", "目录"],
+      "params": [
+        {
+          "key": "dirPath",
+          "label": "目录路径",
+          "type": "text",
+          "default": "C:\\Users\\Administrator\\Downloads",
+          "placeholder": "输入目录绝对路径"
+        },
+        {
+          "key": "limit",
+          "label": "显示条数",
+          "type": "number",
+          "default": 20,
+          "min": 1,
+          "max": 200
+        }
+      ],
+      "command": "Get-ChildItem -LiteralPath {{ps:dirPath}} -Force | Sort-Object LastWriteTime -Descending | Select-Object -First {{num:limit}} Mode, @{N='Size(KB)';E={if($_.PSIsContainer){'<DIR>'}else{[math]::Round($_.Length/1KB,1)}}}, LastWriteTime, Name | Format-Table -AutoSize | Out-String"
+    },
+    {
+      "id": "sys-read-file-tail",
+      "title": "查看日志 / 文本尾部",
+      "subtitle": "读取云机上指定日志文件最后 N 行内容（UTF-8）",
+      "api": "ps-exec",
+      "tags": ["日志", "排障"],
+      "params": [
+        {
+          "key": "filePath",
+          "label": "文件路径",
+          "type": "text",
+          "default": "C:\\Windows\\System32\\drivers\\etc\\hosts",
+          "placeholder": "例如 C:\\logs\\app.log"
+        },
+        {
+          "key": "lines",
+          "label": "尾部行数",
+          "type": "select",
+          "default": "50",
+          "options": [
+            { "label": "最近 20 行", "value": "20" },
+            { "label": "最近 50 行", "value": "50" },
+            { "label": "最近 100 行", "value": "100" },
+            { "label": "最近 300 行", "value": "300" }
+          ]
+        }
+      ],
+      "command": "Get-Content -LiteralPath {{ps:filePath}} -Tail {{num:lines}} -Encoding UTF8 | Out-String"
+    }
+  ]
+}
