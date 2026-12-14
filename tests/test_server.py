@@ -77,6 +77,13 @@ class ServerApiTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(data["content"], "hello 世界")
 
+    def test_binary_file_is_not_opened_as_text(self):
+        path = str(Path(self.temp.name) / "sample.bin")
+        Path(path).write_bytes(bytes((0, 1, 2, 255)))
+        status, data = self.request("/api/v1/fs/read?path=" + urllib.parse.quote(path))
+        self.assertEqual(status, 415)
+        self.assertIn("binary file", data["error"])
+
     def test_async_command_returns_then_streams_output(self):
         if sys.platform == "win32":
             command, shell = "Write-Output 'bridge-ok'", "ps"

@@ -244,7 +244,7 @@
       state.filePath = data.path; $("#file-path").value = data.path;
       var rows = (data.entries || []).map(function (item) {
         return '<tr><td><button class="file-name" data-open="' + esc(item.path) + '" data-dir="' + (item.isDir ? "1" : "0") + '"><span>' + (item.isDir ? "📁" : "📄") + '</span>' + esc(item.name) + '</button></td><td class="file-meta">' + (item.isDir ? "文件夹" : fmtSize(item.size)) + '</td><td class="file-meta">' + (item.mtime ? new Date(item.mtime * 1000).toLocaleString() : "") + '</td><td><div class="file-actions">' +
-          (!item.isDir ? '<button class="btn" data-edit="' + esc(item.path) + '">编辑</button><button class="btn" data-download="' + esc(item.path) + '">下载</button>' : "") +
+          (!item.isDir ? (([".png",".jpg",".jpeg",".gif",".webp",".svg",".bmp",".pdf"].indexOf((item.ext||"").toLowerCase()) >= 0 ? '<button class="btn" data-preview="' + esc(item.path) + '" data-ext="' + esc(item.ext) + '">预览</button>' : '<button class="btn" data-edit="' + esc(item.path) + '">编辑</button>') + '<button class="btn" data-download="' + esc(item.path) + '">下载</button>') : "") +
           '<button class="btn" data-rename="' + esc(item.path) + '">重命名</button><button class="btn danger" data-delete="' + esc(item.path) + '">删除</button></div></td></tr>';
       }).join("");
       $("#file-table").innerHTML = '<table class="file-table"><thead><tr><th>名称</th><th>类型 / 大小</th><th>修改时间</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table>' +
@@ -253,10 +253,15 @@
         el.onclick = function () {
           var path = el.getAttribute("data-open");
           if (el.getAttribute("data-dir") === "1") { state.filePath = path; loadFiles(); }
-          else openEditor(path);
+          else {
+            var ext = path.toLowerCase().slice(path.lastIndexOf("."));
+            if ([".png",".jpg",".jpeg",".gif",".webp",".svg",".bmp",".pdf"].indexOf(ext) >= 0) previewFile(path, ext);
+            else openEditor(path);
+          }
         };
       });
       document.querySelectorAll("[data-edit]").forEach(function (el) { el.onclick = function () { openEditor(el.getAttribute("data-edit")); }; });
+      document.querySelectorAll("[data-preview]").forEach(function (el) { el.onclick = function () { previewFile(el.getAttribute("data-preview"), (el.getAttribute("data-ext")||"").toLowerCase()); }; });
       document.querySelectorAll("[data-download]").forEach(function (el) { el.onclick = function () { downloadFile(el.getAttribute("data-download")); }; });
       document.querySelectorAll("[data-rename]").forEach(function (el) { el.onclick = function () { renamePath(el.getAttribute("data-rename")); }; });
       document.querySelectorAll("[data-delete]").forEach(function (el) { el.onclick = function () { deletePath(el.getAttribute("data-delete")); }; });
@@ -279,6 +284,48 @@
           modal.remove(); $("#command-input").value = "& " + psq(path); toast("已保存并填入终端，请检查后执行");
         } catch (e) { toast(e.message); }
       };
+    } catch (e) { toast(e.message); }
+  }
+  async function previewFile(path, ext) {
+    try {
+      var response = await fetch(url("/api/v1/fs/download?path=" + encodeURIComponent(path)), {
+        headers: state.token ? {"X-WB-Token":state.token} : {}
+      });
+      if (!response.ok) throw new Error("预览读取失败 HTTP " + response.status);
+      var blob = await response.blob();
+      var objectUrl = URL.createObjectURL(blob);
+      var modal = document.createElement("div");
+      modal.className = "editor-modal";
+      var windowNode = document.createElement("div");
+      windowNode.className = "editor-window";
+      var head = document.createElement("div");
+      head.className = "editor-head";
+      var name = document.createElement("span");
+      name.textContent = path;
+      var close = document.createElement("button");
+      close.className = "btn";
+      close.textContent = "关闭";
+      head.appendChild(name);
+      head.appendChild(close);
+      var media;
+      if (ext === ".pdf") {
+        media = document.createElement("iframe");
+        media.style.cssText = "flex:1;width:100%;border:0;background:#eef1f6";
+      } else {
+        media = document.createElement("img");
+        media.style.cssText = "max-width:100%;max-height:100%;object-fit:contain;margin:auto";
+      }
+      media.src = objectUrl;
+      var body = document.createElement("div");
+      body.style.cssText = "flex:1;min-height:0;display:flex;overflow:auto;background:#e9edf4";
+      body.appendChild(media);
+      windowNode.appendChild(head);
+      windowNode.appendChild(body);
+      modal.appendChild(windowNode);
+      document.body.appendChild(modal);
+      function cleanup() { URL.revokeObjectURL(objectUrl); modal.remove(); }
+      close.onclick = cleanup;
+      modal.addEventListener("click", function (event) { if (event.target === modal) cleanup(); });
     } catch (e) { toast(e.message); }
   }
   async function downloadFile(path) {

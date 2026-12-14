@@ -562,7 +562,11 @@ class BridgeHandler(__import__("http.server", fromlist=["BaseHTTPRequestHandler"
             if target.stat().st_size > 2 * 1024 * 1024:
                 self._json(413, {"ok": False, "error": "file is larger than the 2 MB editor limit; use download"})
                 return
-            content, encoding = _decode_text(target.read_bytes())
+            raw = target.read_bytes()
+            if raw[:2] not in (bytes((255, 254)), bytes((254, 255))) and bytes((0,)) in raw[:4096]:
+                self._json(415, {"ok": False, "error": "binary file; use preview or download"})
+                return
+            content, encoding = _decode_text(raw)
             self._json(200, {"ok": True, "path": str(target), "content": content, "encoding": encoding,
                              "size": target.stat().st_size})
             return
