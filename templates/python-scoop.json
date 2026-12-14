@@ -1,0 +1,184 @@
+{
+  "groupId": "python-scoop",
+  "templates": [
+    {
+      "id": "scoop-china-bootstrap",
+      "title": "一键安装 Scoop + 四大桶 + 全新 Python",
+      "subtitle": "防空目录离线包机制部署 Scoop，挂载南大 main / extras / versions / java 四大桶并新装最新版 Python",
+      "api": "ps-exec",
+      "usePrelude": true,
+      "timeoutMs": 600000,
+      "tags": ["Scoop", "Python", "四大桶"],
+      "params": [
+        {
+          "key": "mirrorPrefix",
+          "label": "GitHub 下载镜像源",
+          "type": "select",
+          "default": "https://ghfast.top/",
+          "options": [
+            { "label": "ghfast.top（失败自动切 gh-proxy / ghproxy）", "value": "https://ghfast.top/" },
+            { "label": "gh-proxy.com", "value": "https://gh-proxy.com/" },
+            { "label": "ghproxy.net", "value": "https://ghproxy.net/" }
+          ]
+        }
+      ],
+      "command": "$s=Ensure-ScoopBucketsReady -BucketNames @('main','extras','versions','java') -PreferredMirror {{ps:mirrorPrefix}};$h=Get-SandboxUserHome;& $s install --no-update-scoop 7zip dark sudo git python 2>&1|Out-String|Write-Output;$py=Join-Path $h 'scoop\\apps\\python\\current';$exe=Join-Path $py 'python.exe';if(Test-Path $exe){Add-SandboxUserPath @($py,(Join-Path $py 'Scripts'));& $exe -m pip config set global.index-url https://pypi.tuna.tsinghua.edu.cn/simple|Out-Null;'python ready: '+(& $exe --version 2>&1)}"
+    },
+    {
+      "id": "scoop-add-buckets",
+      "title": "🪣 添加 Scoop 软件桶 (extras / versions / java)",
+      "subtitle": "走南京大学镜像添加指定软件桶，version 自动识别为官方 versions",
+      "api": "ps-exec",
+      "usePrelude": true,
+      "timeoutMs": 300000,
+      "tags": ["Scoop", "Buckets"],
+      "params": [
+        {
+          "key": "buckets",
+          "label": "桶名（空格分隔）",
+          "type": "text",
+          "default": "extras versions java"
+        }
+      ],
+      "command": "$n=@({{ps:buckets}}.Trim() -split '\\s+'|Where-Object{$_});$s=Ensure-ScoopBucketsReady -BucketNames $n;& $s bucket list 2>&1|Out-String"
+    },
+    {
+      "id": "env-export-snapshot",
+      "title": "📤 导出当前满意环境（快照）",
+      "subtitle": "汇总 Scoop 桶（转南大源）、已装软件与 Pip 库为标准 JSON",
+      "api": "ps-exec",
+      "usePrelude": true,
+      "tags": ["导出配置", "环境备份"],
+      "params": [
+        {
+          "key": "includePip",
+          "label": "记录 Pip 顶层库",
+          "type": "switch",
+          "default": true
+        },
+        {
+          "key": "copyToClipboard",
+          "label": "自动复制到剪贴板",
+          "type": "switch",
+          "default": true
+        }
+      ],
+      "command": "$h=Get-SandboxUserHome;$s=Join-Path $h 'scoop\\apps\\scoop\\current\\bin\\scoop.ps1';if(-not(Test-Path -LiteralPath $s)){throw 'scoop not installed yet'};$d=((& $s export|Out-String)|ConvertFrom-Json);$nju=@('main','extras','versions','java','nonportable');$b=@($d.buckets|ForEach-Object{$n=[string]$_.Name;$src=if($nju -contains $n.ToLower()){\"https://mirror.nju.edu.cn/git/scoop-$($n.ToLower()).git\"}else{[string]$_.Source};[ordered]@{Name=$n;Source=$src}});$a=@($d.apps|ForEach-Object{[ordered]@{Name=[string]$_.Name;Source=[string]$_.Source}});$pip=@();$exe=Join-Path $h 'scoop\\apps\\python\\current\\python.exe';if({{includePip}} -and (Test-Path $exe)){try{$p=(& $exe -m pip list --not-required --format=json 2>$null|ConvertFrom-Json);$pip=@($p|Where-Object{@('pip','setuptools','wheel') -notcontains $_.name.ToLower()}|ForEach-Object{[string]$_.name})}catch{}};$o=[ordered]@{buckets=$b;apps=$a;pipPackages=$pip}|ConvertTo-Json -Depth 5;if({{copyToClipboard}}){Set-Clipboard -Value $o;Write-Output '# snapshot copied to clipboard, paste into config/scoopfile.json'};Write-Output $o"
+    },
+    {
+      "id": "env-reproduce-snapshot",
+      "title": "⚡ 一键复现满意环境",
+      "subtitle": "装好 Scoop 后还原全部桶、Python、软件与 Pip 库",
+      "api": "ps-exec",
+      "usePrelude": true,
+      "timeoutMs": 900000,
+      "tags": ["一键复现", "核心推荐"],
+      "params": [
+        {
+          "key": "sourceMode",
+          "label": "快照来源",
+          "type": "select",
+          "default": "repo",
+          "options": [
+            { "label": "在线拉取仓库 config/scoopfile.json", "value": "repo" },
+            { "label": "使用下方粘贴的快照", "value": "inline" }
+          ]
+        },
+        {
+          "key": "inlineJson",
+          "label": "自定义快照 JSON（仅粘贴模式）",
+          "type": "textarea",
+          "rows": 3,
+          "default": "",
+          "placeholder": "粘贴导出的 JSON"
+        },
+        {
+          "key": "mirrorPrefix",
+          "label": "GitHub 下载镜像源",
+          "type": "select",
+          "default": "https://ghfast.top/",
+          "options": [
+            { "label": "ghfast.top", "value": "https://ghfast.top/" },
+            { "label": "gh-proxy.com", "value": "https://gh-proxy.com/" },
+            { "label": "ghproxy.net", "value": "https://ghproxy.net/" }
+          ]
+        }
+      ],
+      "command": "$mode={{ps:sourceMode}};$inline={{ps:inlineJson}}.Trim();$m={{ps:mirrorPrefix}};if($mode -eq 'inline'){if(-not $inline){throw 'paste snapshot json first or switch to repo mode'};$snap=$inline|ConvertFrom-Json}else{$sp=Join-Path (Get-SandboxDownloadsDir) 'scoopfile-latest.json';Remove-Item -LiteralPath $sp -Force -ErrorAction SilentlyContinue;$u=@('{{url:config/scoopfile.json}}')+(Expand-GitHubMirrorUrls 'https://raw.githubusercontent.com/silencestarrystarry/web_bridge/main/config/scoopfile.json' $m)+@('https://testingcf.jsdelivr.net/gh/silencestarrystarry/web_bridge@main/config/scoopfile.json');Invoke-RobustDownload -Urls $u -DestPath $sp -ExpectedType 'TEXT' -MinBytes 50|Out-Null;$snap=(Get-Content -LiteralPath $sp -Raw -Encoding UTF8)|ConvertFrom-Json};$bn=@($snap.buckets|ForEach-Object{[string]$_.Name}|Where-Object{$_});$s=Ensure-ScoopBucketsReady -BucketNames $bn -PreferredMirror $m;$h=Get-SandboxUserHome;$t=@($snap.apps|ForEach-Object{if($_.Source -and ($_.Source -notmatch '^https?:')){\"$($_.Source)/$($_.Name)\"}else{[string]$_.Name}}|Where-Object{$_});if($t.Count -gt 0){& $s install --no-update-scoop @t 2>&1|Out-String|Write-Output};$py=Join-Path $h 'scoop\\apps\\python\\current';$exe=Join-Path $py 'python.exe';if(Test-Path $exe){Add-SandboxUserPath @($py,(Join-Path $py 'Scripts'));& $exe -m pip config set global.index-url https://pypi.tuna.tsinghua.edu.cn/simple|Out-Null;if($snap.pipPackages){$p=@($snap.pipPackages|ForEach-Object{[string]$_}|Where-Object{$_});& $exe -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple @p 2>&1|Out-String|Write-Output}};if($t -match 'wezterm'){Set-Content -LiteralPath (Join-Path $h '.wezterm.lua') -Value \"return {`n  default_prog = { 'powershell.exe', '-NoLogo' },`n}`n\" -Encoding UTF8};'=== reproduce done ===';& $s list 2>&1|Out-String"
+    },
+    {
+      "id": "scoop-python-run",
+      "title": "用 Scoop Python 运行脚本（需 path）",
+      "subtitle": "自动切入脚本所在目录，兼容相对路径依赖",
+      "api": "ps-exec",
+      "usePrelude": true,
+      "timeoutMs": 300000,
+      "tags": ["Python", "切目录"],
+      "params": [
+        {
+          "key": "scriptPath",
+          "label": "脚本完整路径 (path)",
+          "type": "text",
+          "default": "C:\\Users\\cloudgame0\\Downloads\\main.py",
+          "placeholder": "绝对路径"
+        },
+        {
+          "key": "scriptArgs",
+          "label": "参数（可选）",
+          "type": "text",
+          "default": "",
+          "placeholder": "--help"
+        }
+      ],
+      "command": "$h=Get-SandboxUserHome;$py=Join-Path $h 'scoop\\apps\\python\\current\\python.exe';if(-not(Test-Path -LiteralPath $py)){$c=Get-Command python.exe -ErrorAction SilentlyContinue;if($c){$py=$c.Source}else{throw 'scoop python not installed'}};$t={{ps:scriptPath}};$a={{ps:scriptArgs}}.Trim();if(-not(Test-Path -LiteralPath $t)){throw ('script not found: '+$t)};Push-Location -LiteralPath (Split-Path -Parent $t);try{if($a){& $py -u $t ($a -split '\\s+') 2>&1|Out-String}else{& $py -u $t 2>&1|Out-String}}finally{Pop-Location}"
+    },
+    {
+      "id": "scoop-pip-install",
+      "title": "用 Scoop Python 装 Pip 库（清华源）",
+      "subtitle": "为 Scoop Python 安装第三方依赖",
+      "api": "ps-exec",
+      "usePrelude": true,
+      "timeoutMs": 300000,
+      "tags": ["Python", "Pip"],
+      "params": [
+        {
+          "key": "packages",
+          "label": "包名（空格分隔）",
+          "type": "text",
+          "default": "requests httpx rich"
+        }
+      ],
+      "command": "$h=Get-SandboxUserHome;$py=Join-Path $h 'scoop\\apps\\python\\current\\python.exe';if(-not(Test-Path -LiteralPath $py)){throw 'scoop python not installed'};$p={{ps:packages}}.Trim() -split '\\s+';& $py -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple @p 2>&1|Out-String"
+    },
+    {
+      "id": "scoop-batch-install",
+      "title": "Scoop 按需增装任意包",
+      "subtitle": "随时补充安装，自动走已注入的国内镜像",
+      "api": "ps-exec",
+      "usePrelude": true,
+      "timeoutMs": 600000,
+      "tags": ["Scoop", "扩展"],
+      "params": [
+        {
+          "key": "pkgList",
+          "label": "包名（空格分隔）",
+          "type": "text",
+          "default": "ripgrep fd fzf yazi jq"
+        },
+        {
+          "key": "mirrorPrefix",
+          "label": "GitHub 下载镜像源",
+          "type": "select",
+          "default": "https://ghfast.top/",
+          "options": [
+            { "label": "ghfast.top", "value": "https://ghfast.top/" },
+            { "label": "gh-proxy.com", "value": "https://gh-proxy.com/" },
+            { "label": "ghproxy.net", "value": "https://ghproxy.net/" },
+            { "label": "关闭镜像（已连代理）", "value": "" }
+          ]
+        }
+      ],
+      "command": "$s=Ensure-ScoopChinaReady -PreferredMirror {{ps:mirrorPrefix}} -EnableGhProxy ([bool]{{ps:mirrorPrefix}});$p={{ps:pkgList}}.Trim() -split '\\s+';& $s install --no-update-scoop @p 2>&1|Out-String"
+    }
+  ]
+}
