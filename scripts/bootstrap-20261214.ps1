@@ -70,12 +70,12 @@ $asset = 'dist/wb_server-pubkey.py'
 $assetRef = 'workstation-rebuild'
 $branch = 'workstation-rebuild'
 $urls = @(
-    ($BaseUrl.TrimEnd('/') + '/' + $asset + '?v=pubkey-v4'),
-    ('https://testingcf.jsdelivr.net/gh/silencestarrystarry/web_bridge@' + $branch + '/' + $asset + '?v=pubkey-v4'),
-    ('https://fastly.jsdelivr.net/gh/silencestarrystarry/web_bridge@' + $branch + '/' + $asset + '?v=pubkey-v4'),
-    ('https://cdn.jsdelivr.net/gh/silencestarrystarry/web_bridge@' + $assetRef + '/' + $asset + '?v=pubkey-v4'),
-    ('https://gcore.jsdelivr.net/gh/silencestarrystarry/web_bridge@' + $assetRef + '/' + $asset + '?v=pubkey-v4'),
-    ('https://raw.githubusercontent.com/silencestarrystarry/web_bridge/' + $assetRef + '/' + $asset + '?v=pubkey-v4')
+    ($BaseUrl.TrimEnd('/') + '/' + $asset + '?v=pubkey-v5'),
+    ('https://testingcf.jsdelivr.net/gh/silencestarrystarry/web_bridge@' + $branch + '/' + $asset + '?v=pubkey-v5'),
+    ('https://fastly.jsdelivr.net/gh/silencestarrystarry/web_bridge@' + $branch + '/' + $asset + '?v=pubkey-v5'),
+    ('https://cdn.jsdelivr.net/gh/silencestarrystarry/web_bridge@' + $assetRef + '/' + $asset + '?v=pubkey-v5'),
+    ('https://gcore.jsdelivr.net/gh/silencestarrystarry/web_bridge@' + $assetRef + '/' + $asset + '?v=pubkey-v5'),
+    ('https://raw.githubusercontent.com/silencestarrystarry/web_bridge/' + $assetRef + '/' + $asset + '?v=pubkey-v5')
 ) | Select-Object -Unique
 
 $tmp = $server + '.download'

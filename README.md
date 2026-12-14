@@ -167,3 +167,7 @@ The connected GitHub App can push the branch but cannot create or enable a Pages
 ## Current scope
 
 This is a development branch. The public-key protocol, generated bundle and browser UI must pass CI and real Windows / MuMu smoke tests before the branch is treated as a production replacement.
+
+### Connection address defaults
+
+The browser chooses `http://127.0.0.1:18999` on desktop and `http://10.0.2.2:18999` in Android/MuMu browsers when opened from GitHub Pages. If the page is served by the agent on port 18999, it uses that same origin. A previously saved TaskManager endpoint on port `59997` is migrated to the standalone agent endpoint. If the browser still cannot reach the service, open `http://10.0.2.2:18999/` directly inside MuMu or check the API address under Settings.
