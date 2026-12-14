@@ -138,7 +138,8 @@ export function parseIgnitionHash(hashStr = "") {
 export function buildMiniIgnitionCommand({
   baseRoot,
   port = 18999,
-  token = "",
+  authorizedKey = "",
+  allowedOrigin = "",
   autoIgnite = true,
   embedProfile = false,
   state = null
@@ -155,8 +156,14 @@ export function buildMiniIgnitionCommand({
     "https://testingcf.jsdelivr.net/gh/silencestarrystarry/web_bridge@main/server/start-server.ps1"
   ];
 
-  const tokenArg =
-    token && String(token).trim() ? ` -Token '${String(token).trim().replace(/'/g, "''")}'` : "";
+  const cleanKey = String(authorizedKey || "").trim();
+  if (!/^[A-Za-z0-9_-]{43}$/.test(cleanKey)) {
+    throw new Error("部署前必须先生成浏览器 Ed25519 公钥");
+  }
+  const keyArg = " -AuthorizedKey '" + cleanKey + "'";
+  const originArg = allowedOrigin
+    ? " -AllowedOrigin '" + String(allowedOrigin).trim().replace(/'/g, "''") + "'"
+    : "";
   const igniteArg = autoIgnite ? " -AutoIgnite" : "";
 
   let profArg = "";
@@ -176,7 +183,7 @@ export function buildMiniIgnitionCommand({
     "$f=Join-Path $env:TEMP 'wb-start-server.ps1';Remove-Item -LiteralPath $f -Force -EA SilentlyContinue;" +
     `$us=@('${scriptUrls[0]}','${scriptUrls[1]}','${scriptUrls[2]}');` +
     "foreach($u in $us){try{iwr $u -OutFile $f -UseBasicParsing -TimeoutSec 18;if((Test-Path $f) -and ((gi $f).Length -gt 200)){break}}catch{};try{& curl.exe -fsSL --connect-timeout 6 --max-time 15 $u -o $f 2>$null}catch{};if((Test-Path $f) -and ((gi $f).Length -gt 200)){break}};" +
-    `& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $f -Port ${safePort} -BaseUrl '${primaryRoot}'${tokenArg}${igniteArg}${profArg}`
+    `& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $f -Port ${safePort} -BaseUrl '${primaryRoot}'${keyArg}${originArg}${igniteArg}${profArg}`
   );
 }
 
@@ -190,7 +197,8 @@ export function buildMiniIgnitionCommand({
 export function buildUniversalMiniCommands({
   baseRoot,
   port = 18999,
-  token = "",
+  authorizedKey = "",
+  allowedOrigin = "",
   autoIgnite = true,
   embedProfile = false,
   state = null
@@ -203,19 +211,21 @@ export function buildUniversalMiniCommands({
   const scriptUrl = primaryRoot + "server/start-server.ps1";
 
   const portArg = safePort === 18999 ? "" : ` -Port ${safePort}`;
-  const tokArg = token && String(token).trim() ? ` -Token '${String(token).trim().replace(/'/g, "''")}'` : "";
+  const keyArg = authorizedKey ? " -AuthorizedKey '" + String(authorizedKey).trim() + "'" : "";
+  const originArg = allowedOrigin ? " -AllowedOrigin '" + String(allowedOrigin).trim().replace(/'/g, "''") + "'" : "";
   const ignArg = autoIgnite ? " -AutoIgnite" : "";
 
-  const psShort = `[Net.ServicePointManager]::SecurityProtocol=3072;$f="$env:TEMP\\wb.ps1";iwr ${scriptUrl} -OutFile $f -UseB;& powershell -NoP -EP Bypass -File $f${portArg}${tokArg}${ignArg}`;
-  const cmdShort = `curl -fsSL ${scriptUrl} -o %TEMP%\\wb.ps1 && powershell -NoP -EP Bypass -File %TEMP%\\wb.ps1${portArg}${tokArg}${ignArg}`;
+  const psShort = `[Net.ServicePointManager]::SecurityProtocol=3072;$f="$env:TEMP\\wb.ps1";iwr ${scriptUrl} -OutFile $f -UseB;& powershell -NoP -EP Bypass -File $f${portArg}${keyArg}${originArg}${ignArg}`;
+  const cmdShort = `curl -fsSL ${scriptUrl} -o %TEMP%\\wb.ps1 && powershell -NoP -EP Bypass -File %TEMP%\\wb.ps1${portArg}${keyArg}${originArg}${ignArg}`;
 
   const pyArgs = ["'powershell'", "'-NoP'", "'-EP'", "'Bypass'", "'-File'", "p"];
   if (safePort !== 18999) pyArgs.push("'-Port'", `'${safePort}'`);
-  if (token && String(token).trim()) pyArgs.push("'-Token'", `'${String(token).trim().replace(/'/g, "\\'")}'`);
+  if (authorizedKey) pyArgs.push("'-AuthorizedKey'", "'" + String(authorizedKey).trim() + "'");
+  if (allowedOrigin) pyArgs.push("'-AllowedOrigin'", "'" + String(allowedOrigin).trim().replace(/'/g, "\\'") + "'");
   if (autoIgnite) pyArgs.push("'-AutoIgnite'");
   const pyShort = `python -c "import urllib.request,subprocess,tempfile,os;p=os.path.join(tempfile.gettempdir(),'wb.ps1');urllib.request.urlretrieve('${scriptUrl}',p);subprocess.run([${pyArgs.join(",")}])"`;
 
-  const psHa = buildMiniIgnitionCommand({ baseRoot, port: safePort, token, autoIgnite, embedProfile, state });
+  const psHa = buildMiniIgnitionCommand({ baseRoot, port: safePort, authorizedKey, allowedOrigin, autoIgnite, embedProfile, state });
 
   return { psShort, cmdShort, pyShort, psHa };
 }
