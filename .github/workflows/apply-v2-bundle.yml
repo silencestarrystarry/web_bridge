@@ -1,4 +1,4 @@
-name: Apply reviewed v2 source bundle
+name: Web Bridge v5 CI and source restore
 
 on:
   push:
@@ -6,19 +6,29 @@ on:
     paths:
       - "bundle-v2.part-*"
       - ".github/workflows/apply-v2-bundle.yml"
+      - "src/**"
+      - "server/**"
+      - "tests/**"
+      - "scripts/**"
+      - "config/**"
+      - "templates/**"
+      - "styles/**"
+      - "package.json"
+      - "index.html"
 
 permissions:
   contents: write
 
 jobs:
-  apply:
+  verify:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - name: Decode and safely extract source
+      - name: Restore archived source bundle when present
+        if: hashFiles('bundle-v2.part-*') != ''
         shell: bash
         run: |
           python - <<'PY'
@@ -39,17 +49,21 @@ jobs:
                       raise SystemExit(f"Links are not allowed in source archive: {member.name}")
               tf.extractall(root, members=members)
           PY
-      - name: Run project tests
+      - name: Run JavaScript tests
         run: npm test
-      - name: Commit extracted v2 project
+      - name: Run Python security and backend tests
+        run: python -m unittest discover -s tests -p 'test_*.py' -v
+      - name: Compile Python backend
+        run: python -m py_compile server/*.py server/plugins/*.py
+      - name: Commit restored source bundle
+        if: hashFiles('bundle-v2.part-*') != ''
         shell: bash
         run: |
           rm -f bundle-v2.part-*
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
-          # The GitHub App lacks the workflow scope; keep the bundled test workflow out of this commit.
           git reset -q -- .github/workflows/test.yml || true
           git diff --cached --stat
-          git commit -m "Restore reviewed v2 source tree for v5 development"
+          git commit -m "Restore reviewed source tree"
           git push origin "HEAD:${GITHUB_REF_NAME}"
