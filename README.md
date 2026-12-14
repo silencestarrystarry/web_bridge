@@ -36,7 +36,7 @@ The bootstrap downloads one generated server bundle, starts it as a detached pro
 From the TaskManager PowerShell console, run this compact command:
 
 ~~~powershell
-$u='https://testingcf.jsdelivr.net/gh/silencestarrystarry/web_bridge@workstation-rebuild/scripts/bootstrap.ps1';$f=Join-Path $env:TEMP 'wb-bootstrap.ps1';iwr $u -OutFile $f -UseBasicParsing -TimeoutSec 8;& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $f
+$u='https://testingcf.jsdelivr.net/gh/silencestarrystarry/web_bridge@aafc5ab86ee2119bef7d6f3590123f26ea629893/scripts/bootstrap.ps1';$f=Join-Path $env:TEMP 'wb-bootstrap.ps1';iwr $u -OutFile $f -UseBasicParsing -TimeoutSec 8;& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $f
 ~~~
 
 The output includes:
