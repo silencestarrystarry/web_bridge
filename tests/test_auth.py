@@ -58,6 +58,15 @@ class Ed25519Tests(unittest.TestCase):
         self.assertTrue(ed25519_verify(public_key, b"", signature))
         self.assertFalse(ed25519_verify(public_key, b"tampered", signature))
 
+    def test_noncanonical_zero_x_sign_bit_is_rejected(self):
+        public_key = bytearray((1).to_bytes(32, "little"))
+        public_key[31] |= 0x80
+        signature = bytes.fromhex(
+            "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155"
+            "5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"
+        )
+        self.assertFalse(ed25519_verify(bytes(public_key), b"", signature))
+
     def test_signed_request_and_replay_rejection(self):
         seed = bytes.fromhex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
         public_key = _test_public_key(seed)
