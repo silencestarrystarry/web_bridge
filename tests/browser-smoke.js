@@ -40,6 +40,13 @@ function requestResult(req){
     req.onerror=function(){reject(req.error||new Error("请求失败"));};
   });
 }
+async function testLocalStorage(){
+  if(!window.localStorage)throw new Error("localStorage API 不存在");
+  var key="wb-smoke-"+Date.now(),value="wb-local-storage-ok";
+  try{localStorage.setItem(key,value);if(localStorage.getItem(key)!==value)throw new Error("写入后读取结果不一致");}
+  finally{try{localStorage.removeItem(key);}catch(_){}}
+  return "临时键写入、读取成功，已删除";
+}
 async function testIndexedDB(){
   if(!window.indexedDB)throw new Error("IndexedDB API 不存在");
   var name="wb-browser-smoke-"+Date.now()+"-"+Math.floor(Math.random()*100000);
@@ -92,7 +99,7 @@ async function testStorageEstimate(){
   return "估算用量 "+usage+" KiB / "+quota+" KiB；持久化授权："+persistent;
 }
 async function testWebCrypto(){
-  if(!crypto||!crypto.subtle)throw new Error("WebCrypto 不可用（常见于非安全上下文）");
+  if(!window.crypto||!window.crypto.subtle)throw new Error("WebCrypto 不可用（常见于非安全上下文）");
   var data=new TextEncoder().encode("abc");
   var digest=await crypto.subtle.digest("SHA-256",data);
   var hex=Array.prototype.map.call(new Uint8Array(digest),function(x){return x.toString(16).padStart(2,"0");}).join("");
@@ -128,7 +135,7 @@ async function testWebRTC(){
       };
       pc.onicegatheringstatechange=function(){if(pc.iceGatheringState==="complete")finish();};
       pc.createDataChannel("wb-smoke-local-only");
-      pc.createOffer().then(function(offer){return pc.setLocalDescription(offer);}).catch(reject);
+      pc.createOffer().then(function(offer){return pc.setLocalDescription(offer);}).catch(function(error){if(done)return;done=true;clearTimeout(timer);try{pc.close();}catch(_){}reject(error);});
     }catch(e){reject(e);}
   });
 }
@@ -146,7 +153,8 @@ async function run(){
   add("Fetch / AbortController",typeof fetch==="function"&&typeof AbortController==="function"?"通过":"受限","仅检查 API，不发送网络请求");
   add("WebRTC API",typeof (window.RTCPeerConnection||window.webkitRTCPeerConnection)==="function"?"通过":"不支持","仅检查 API；后续会尝试本机 ICE 候选收集");
   add("剪贴板 API",navigator.clipboard?"通过":"受限",navigator.clipboard?"API 存在；权限与用户手势尚未验证":"API 不存在或当前上下文受限");
-  add("WebCrypto API",crypto&&crypto.subtle?"通过":"受限",crypto&&crypto.subtle?"API 存在；后续执行 SHA-256 标准测试":"API 不存在");
+  add("WebCrypto API",window.crypto&&window.crypto.subtle?"通过":"受限",window.crypto&&window.crypto.subtle?"API 存在；后续执行 SHA-256 标准测试":"API 不存在");
+  await runOne("localStorage 实际读写",testLocalStorage);
   await runOne("IndexedDB 实际读写",testIndexedDB);
   await runOne("OPFS 实际读写",testOPFS);
   await runOne("站点存储估算",testStorageEstimate);
