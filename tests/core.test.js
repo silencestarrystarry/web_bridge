@@ -92,7 +92,8 @@ test("select parameters accept only values from their allowlist", () => {
 });
 
 test("bootstrap command carries the repository launcher, not a hardcoded bearer token", () => {
-  const command = buildMiniIgnitionCommand({ baseRoot: "https://cdn.jsdelivr.net/gh/silencestarrystarry/web_bridge@main/", port: 18999 });
+  const command = buildMiniIgnitionCommand({ baseRoot: "https://cdn.jsdelivr.net/gh/silencestarrystarry/web_bridge@main/", port: 18999, authorizedKey: "A".repeat(43) });
   assert.match(command, /server\/start-server\.ps1/);
   assert.match(command, /silencestarrystarry\/web_bridge/);
+  assert.match(command, /-AuthorizedKey/);
 });
