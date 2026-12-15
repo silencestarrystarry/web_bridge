@@ -105,3 +105,23 @@ test("local IP hint accepts only private IPv4 host candidates and uses no STUN",
   assert.match(mini,/iceServers:\[\]/);
   assert.doesNotMatch(mini,/stun:/i);
 });
+
+test("browser smoke harness is self-contained and performs no network probes",()=>{
+  const html=readFileSync(new URL("./browser-smoke.html",import.meta.url),"utf8");
+  const js=readFileSync(new URL("./browser-smoke.js",import.meta.url),"utf8");
+  assert.match(html,/<script src="\.\/browser-smoke\.js"><\/script>/);
+  assert.doesNotMatch(html,/https?:\/\//i);
+  assert.doesNotMatch(js,/\bfetch\s*\(|XMLHttpRequest|WebSocket/);
+  assert.match(js,/iceServers:\[\]/);
+  assert.match(js,/indexedDB\.deleteDatabase/);
+  assert.match(js,/removeEntry/);
+  assert.doesNotMatch(js,/\beval\s*\(|new Function\s*\(/);
+  assert.doesNotThrow(()=>new vm.Script(js));
+});
+
+test("Mini diagnostics expose a manual browser compatibility harness",()=>{
+  const mini=readFileSync(new URL("../src/mini.js",import.meta.url),"utf8");
+  assert.match(mini,/id="browser-smoke"/);
+  assert.match(mini,/tests\/browser-smoke\.html/);
+  assert.match(mini,/本地网络权限：未主动请求或验证/);
+});
