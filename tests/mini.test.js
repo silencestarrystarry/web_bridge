@@ -42,3 +42,53 @@ test("default boot does not load the full runtime",()=>{
   const boot=readFileSync(new URL("../src/boot.js",import.meta.url),"utf8");
   assert.match(boot,/src\/mini\.js/);assert.doesNotMatch(boot,/src\/main\.js|fetch\s*\(/);
 });
+
+test("LAN targets accept bounded private IPv4 CIDR and ranges only",()=>{
+  const subnet=c.parseLanTargets("192.168.1.0/30");
+  assert.equal(subnet.hosts.join(","),"192.168.1.1,192.168.1.2");
+  assert.equal(c.parseLanTargets("192.168.1.10-192.168.1.12").hosts.join(","),"192.168.1.10,192.168.1.11,192.168.1.12");
+  assert.equal(c.parseLanTargets("10.0.0.5/32").hosts[0],"10.0.0.5");
+  assert.throws(()=>c.parseLanTargets("8.8.8.8"));
+  assert.throws(()=>c.parseLanTargets("192.168.0.0/16"));
+  assert.throws(()=>c.parseLanTargets("not-an-ip"));
+});
+
+test("LAN plan enforces request budget and filters browser-unsafe ports",()=>{
+  const plan=c.buildLanPlan("192.168.1.0/24","80,443,8080,18999");
+  assert.equal(plan.hosts.length,254);
+  assert.equal(plan.total,1016);
+  const ports=c.parseLanPorts("22,80,443,80");
+  assert.equal(ports.ports.join(","),"80,443");
+  assert.equal(ports.skipped.join(","),"22");
+  assert.throws(()=>c.buildLanPlan("192.168.1.0/24","80,443,8080,18999,8000"));
+});
+
+test("LAN probes use credential-free HEAD and treat opaque HTTP responses as reachable",async()=>{
+  let request;
+  const result=await c.probeHttpEndpoint("192.168.1.20",80,async(url,opts)=>{
+    request={url,opts};return {type:"opaque",status:0};
+  },100);
+  assert.equal(request.url,"http://192.168.1.20:80/");
+  assert.equal(request.opts.method,"HEAD");
+  assert.equal(request.opts.mode,"no-cors");
+  assert.equal(request.opts.credentials,"omit");
+  assert.equal(request.opts.redirect,"manual");
+  assert.equal(result.status,"responded");
+  assert.equal(result.httpStatus,null);
+  assert.equal(result.opaque,true);
+});
+
+test("LAN probe failures remain unknown, never falsely closed",async()=>{
+  const failed=await c.probeHttpEndpoint("192.168.1.21",8080,()=>Promise.reject(new TypeError("Failed to fetch")),100);
+  assert.equal(failed.status,"unknown");
+  const timed=await c.probeHttpEndpoint("192.168.1.22",8080,()=>new Promise(()=>{}),5);
+  assert.equal(timed.status,"timeout");
+  await assert.rejects(c.probeHttpEndpoint("1.1.1.1",80,()=>Promise.resolve({type:"opaque",status:0}),100));
+});
+
+test("LAN discovery is explicit and not started during Mini boot",()=>{
+  const mini=readFileSync(new URL("../src/mini.js",import.meta.url),"utf8");
+  assert.match(mini,/el\("lan-start"\)\.onclick=startLanScan/);
+  assert.doesNotMatch(mini,/startLanScan\(\);/);
+  assert.match(mini,/method:"HEAD",mode:"no-cors",credentials:"omit"/);
+});
