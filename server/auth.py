@@ -46,11 +46,12 @@ def _decode_point(encoded):
     if y >= _Q:
         raise ValueError("non-canonical point")
     x = _xrecover(y)
-    if (x & 1) != sign:
-        x = _Q - x
     if x == 0 and sign:
         raise ValueError("non-canonical sign bit")
-    if (x * x + y * y - 1 - _D * x * x * y * y) % _Q:
+    if (x & 1) != sign:
+        x = _Q - x
+    # Ed25519 uses the twisted Edwards equation -x^2 + y^2 = 1 + d*x^2*y^2.
+    if (y * y - x * x - 1 - _D * x * x * y * y) % _Q:
         raise ValueError("point is not on curve")
     return (x, y, 1, (x * y) % _Q)
 
