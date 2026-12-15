@@ -1,6 +1,21 @@
-# Web Bridge v2 · 模块化本地命令工作台
+# Web Bridge · Browser Mini + Local Agent
 
-Web Bridge v2 是一个静态前端工作台，通过用户当前浏览器访问已经运行的本地执行接口。项目不提供远程服务器，也不把本地执行服务部署到公网。
+当前开发分支优先建设 v5 Browser Mini：Stage 0 是纯浏览器工作区，不要求本地 Agent、TaskManager 或其他后端；有本地服务时也不会在启动阶段自动执行命令或扫描网络。完整本地 Agent 属于后续独立阶段。
+
+旧版 v2 命令工作台与模板仍保留用于兼容。下方原有 v2 配置说明针对旧工作台；Browser Mini 的入口与能力边界以本节和 `docs/browser-mini.md` 为准。
+
+## Browser Mini v5
+
+- **启动链**：`index.html → src/boot.js → src/mini.js`。固定 Web Maker 兼容入口仍由 `bridge-mini.js` 管理；本开发分支不自动切换旧短链接。
+- **无后端可用**：OPFS 优先、IndexedDB 回退、内存兜底；支持文本工作区、导入/导出、备份恢复、目录只读授权和离线缓存。
+- **本机服务检查**：只在用户点击后检查明确列出的本机 Agent 健康地址；HTTP 成功不会被当作身份认证，也不会触发升级或执行。
+- **局域网探测**：仅允许私网/回环/链路本地 IPv4，发送无凭据、无请求正文的 HTTP/HTTPS HEAD 请求；每次最多 256 个地址、16 个端口、1,024 次请求。可选 WebRTC 本机地址提示不配置 STUN/TURN。
+- **不是完整 Nmap**：浏览器没有原始 TCP、UDP、ICMP 套接字，无法扫描 SSH、SMB、UDP 或任意 TCP 服务。请求失败/超时表示不确定，不代表端口关闭。
+- **安全边界**：Mini 不自动部署、不自动连接远程、不自动扫描、不执行系统命令。跨源 iframe、HTTPS 混合内容和浏览器本地网络权限仍可能限制访问。
+
+验证 Mini 合约：`node --test tests/mini.test.js`。完整分支 CI 还会运行旧工作台 JavaScript 测试、Python 安全测试和后端编译。
+
+
 
 > 本 README 不记录本地 IP、主机名、接口端口或具体网络地址。环境地址只保存在 `config/endpoints.json`，需要调整时请修改该配置文件。
 
