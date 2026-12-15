@@ -181,7 +181,7 @@
     return {hosts:hosts,count:count,summary:summary,first:numberToIPv4(start),last:numberToIPv4(end)};
   }
   function parseLanPorts(value) {
-    var raw=String(value||"").trim().split(/[\\s,;]+/).filter(Boolean);
+    var raw=String(value||"").trim().split(/[\s,;]+/).filter(Boolean);
     if(!raw.length)throw new Error("至少输入一个 HTTP/HTTPS 端口");
     var ports=[],skipped=[];
     raw.forEach(function(item){
