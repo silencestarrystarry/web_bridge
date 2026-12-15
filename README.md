@@ -12,6 +12,7 @@
 - **局域网探测**：仅允许私网/回环/链路本地 IPv4，发送无凭据、无请求正文的 HTTP/HTTPS HEAD 请求；每次最多 256 个地址、16 个端口、1,024 次请求。可选 WebRTC 本机地址提示不配置 STUN/TURN。
 - **不是完整 Nmap**：浏览器没有原始 TCP、UDP、ICMP 套接字，无法扫描 SSH、SMB、UDP 或任意 TCP 服务。请求失败/超时表示不确定，不代表端口关闭。
 - **安全边界**：Mini 不自动部署、不自动连接远程、不自动扫描、不执行系统命令。跨源 iframe、HTTPS 混合内容和浏览器本地网络权限仍可能限制访问。
+- **兼容性自检**：打开 `tests/browser-smoke.html` 可在当前浏览器实测 localStorage、IndexedDB、OPFS、WebCrypto、WebRTC 与 iframe 环境；报告只在用户点击后导出，不会自动联网。
 
 验证 Mini 合约：`node --test tests/mini.test.js`。完整分支 CI 还会运行旧工作台 JavaScript 测试、Python 安全测试和后端编译。
 
