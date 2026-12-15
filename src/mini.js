@@ -472,6 +472,7 @@
     el("cancel-delete").hidden = true; tell("已取消删除。");
   };
   el("make-backup").onclick = function () {
+    if (dirty) { tell("当前编辑尚未保存。请先保存或放弃修改，再生成备份。"); return; }
     el("backup-text").value = JSON.stringify(doc, null, 2);
     tell("备份 JSON 已生成在文本框中；不会下载或访问剪贴板。");
   };
