@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Web Bridge · Browser Compatibility Check</title>
+<style>
+:root{font:14px/1.6 system-ui,sans-serif;color-scheme:light dark}
+body{margin:0;background:#f3f5f9;color:#172033}
+main{max-width:960px;margin:auto;padding:24px 16px}
+h1{font-size:23px;margin:0}
+h2{font-size:17px;margin:0 0 10px}
+p{margin:8px 0}
+.sub{color:#64748b}
+section{background:#fff;border:1px solid #d9e0ea;border-radius:12px;padding:16px;margin:14px 0}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
+button{font:inherit;padding:9px 13px;border:1px solid #b9c4d3;border-radius:8px;background:#fff;color:inherit;cursor:pointer}
+button.primary{background:#244e9a;border-color:#244e9a;color:#fff}
+button:disabled{opacity:.45;cursor:default}
+table{width:100%;border-collapse:collapse;table-layout:fixed}
+th,td{text-align:left;vertical-align:top;padding:9px 7px;border-bottom:1px solid #e3e8ef;overflow-wrap:anywhere}
+th:first-child,td:first-child{width:26%}
+th:nth-child(2),td:nth-child(2){width:20%}
+.result{font-weight:650}
+.pass{color:#16834b}.warn{color:#a66a00}.fail{color:#c23d3d}.muted{color:#64748b}
+pre{white-space:pre-wrap;overflow-wrap:anywhere}
+code{overflow-wrap:anywhere}
+@media(max-width:600px){main{padding:16px 10px}section{padding:12px}th:first-child,td:first-child{width:30%}th:nth-child(2),td:nth-child(2){width:22%}th,td{padding:7px 4px;font-size:12px}}
+@media(prefers-color-scheme:dark){body{background:#111827;color:#e5e7eb}section{background:#1f2937;border-color:#475569}button{background:#273449;border-color:#526078;color:#e5e7eb}th,td{border-color:#475569}.sub,.muted{color:#a5b4c8}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>Web Bridge · 浏览器兼容性自检</h1>
+<p class="sub">Browser Mini 独立诊断工具。无需安装软件、无需本地 Agent。</p>
+</header>
+<section>
+<h2>运行环境</h2>
+<pre id="context">正在读取浏览器环境…</pre>
+<div class="actions">
+<button id="run" class="primary">运行完整自检</button>
+<button id="export" disabled>导出诊断报告</button>
+<button id="clear">清空结果</button>
+</div>
+<p id="status" role="status" aria-live="polite">点击“运行完整自检”开始。测试只在当前浏览器本地执行。</p>
+<table>
+<thead><tr><th>检查项目</th><th>结果</th><th>说明</th></tr></thead>
+<tbody id="results"><tr><td colspan="3" class="muted">尚未运行</td></tr></tbody>
+</table>
+</section>
+<section>
+<h2>安全与能力边界</h2>
+<ul>
+<li>不自动访问任何外部网站、本机端口或局域网主机。</li>
+<li>不执行系统命令、不枚举本地文件、不上传诊断结果。</li>
+<li>OPFS 与 IndexedDB 测试只创建临时测试数据，完成后尝试删除。</li>
+<li>WebRTC 测试使用空的 ICE 服务器列表，不配置 STUN/TURN，只观察浏览器暴露的本机候选地址。</li>
+<li>文件选择器只检测 API 是否存在，不会自动弹出文件授权窗口。</li>
+<li>iframe 沙箱属性可能因跨域隔离而无法读取；API 存在也不代表浏览器已授予权限。</li>
+</ul>
+<p class="sub">请在 Edge、Chrome、MuMu 内置浏览器及 Web Maker 页面分别运行，并保存报告进行对比。报告仅在点击导出后下载。</p>
+</section>
+</main>
+<script src="./browser-smoke.js"></script>
+</body>
+</html>
