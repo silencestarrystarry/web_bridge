@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import vm from "node:vm";
+import {webcrypto} from "node:crypto";
 const ctx={Blob,Promise,setTimeout,clearTimeout,AbortController};
 vm.runInNewContext(readFileSync(new URL("../src/mini.js",import.meta.url),"utf8"),ctx);
 const c=ctx.WBMiniCore;
@@ -119,9 +120,34 @@ test("browser smoke harness is self-contained and performs no network probes",()
   assert.doesNotThrow(()=>new vm.Script(js));
 });
 
-test("Mini diagnostics expose a manual browser compatibility harness",()=>{
+test("Mini self-check uses a selectable in-page report without external actions",()=>{
   const mini=readFileSync(new URL("../src/mini.js",import.meta.url),"utf8");
   assert.match(mini,/id="browser-smoke"/);
-  assert.match(mini,/tests\/browser-smoke\.html/);
+  assert.match(mini,/<textarea id="smoke-report" readonly/);
+  const handler=mini.slice(mini.indexOf('el("browser-smoke").onclick'),mini.indexOf('el("probe").onclick'));
+  assert.match(handler,/await runLocalSmoke\(g\)/);
+  assert.doesNotMatch(handler,/\b(?:open|fetch|click|showOpenFilePicker|writeText)\s*\(/);
   assert.match(mini,/本地网络权限：未主动请求或验证/);
+});
+
+test("inline self-check writes and removes an isolated key and verifies SHA-256",async()=>{
+  const values=new Map([["existing","keep"]]);
+  const rows=await c.runLocalSmoke({crypto:webcrypto,TextEncoder,localStorage:{
+    setItem:(k,v)=>values.set(k,v),getItem:k=>values.get(k),removeItem:k=>values.delete(k)
+  }});
+  assert.equal(rows[0].status,"通过");
+  assert.equal(rows[1].status,"API 不可用");
+  assert.equal(rows[2].status,"API 不可用");
+  assert.equal(rows[3].status,"通过");
+  assert.deepEqual([...values],[["existing","keep"]]);
+});
+test("inline self-check reports blocked and stalled capabilities separately",async()=>{
+  const rows=await c.runLocalSmoke({
+    get localStorage(){throw Object.assign(new Error("sensitive diagnostic"),{name:"SecurityError"});},
+    navigator:{storage:{getDirectory:()=>new Promise(()=>{})}}
+  },15);
+  assert.equal(rows[0].status,"受限");
+  assert.equal(rows[0].reason,"SecurityError");
+  assert.equal(rows[2].status,"超时，未确认");
+  assert.doesNotMatch(JSON.stringify(rows),/sensitive diagnostic/);
 });

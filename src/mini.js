@@ -280,7 +280,91 @@
       });
     });
   }
-  g.WBMiniCore={pathOf:pathOf,validate:validate,upsert:upsert,classifyHealth:classifyHealth,
+  // Browser-private checks only: no permission prompts, host paths, or network.
+  async function runLocalSmoke(env, timeoutMs) {
+    var key="wb-local-smoke-"+Date.now()+"-"+Math.random().toString(36).slice(2);
+    var value="wb-smoke-ok", n=env.navigator||{};
+    function unsupported() { return {status:"API 不可用"}; }
+    function idbRequest(request) {
+      return new Promise(function(resolve,reject){
+        request.onsuccess=function(){resolve(request.result);};
+        request.onerror=function(){reject(request.error||new Error("请求失败"));};
+      });
+    }
+    async function testIDB() {
+      if(!env.indexedDB)return unsupported();
+      var request=env.indexedDB.open(key,1);
+      request.onupgradeneeded=function(){request.result.createObjectStore("probe");};
+      var db=await idbRequest(request);
+      try{
+        await new Promise(function(resolve,reject){
+          var tx=db.transaction("probe","readwrite"), s=tx.objectStore("probe"), read;
+          tx.oncomplete=function(){
+            if(read.result===value)resolve();else reject(new Error("读回不一致"));
+          };
+          tx.onabort=tx.onerror=function(){reject(tx.error||new Error("事务失败"));};
+          s.put(value,"value");
+          read=s.get("value");
+        });
+      }finally{
+        db.close();
+        await idbRequest(env.indexedDB.deleteDatabase(key));
+      }
+    }
+    var checks=[
+      ["localStorage",function(){
+        if(!env.localStorage)return unsupported();
+        var storage=env.localStorage;
+        storage.setItem(key,value);
+        try{
+          if(storage.getItem(key)!==value)throw new Error("读回不一致");
+        }finally{storage.removeItem(key);}
+      }],
+      ["IndexedDB",testIDB],
+      ["OPFS",async function(){
+        if(!n.storage||typeof n.storage.getDirectory!=="function")return unsupported();
+        var root=await n.storage.getDirectory(), name=key+".txt";
+        var handle=await root.getFileHandle(name,{create:true}), writer;
+        try{
+          writer=await handle.createWritable();
+          await writer.write(value);
+          await writer.close();
+          writer=null;
+          var file=await handle.getFile();
+          if(await file.text()!==value)throw new Error("读回不一致");
+        }finally{
+          if(writer&&typeof writer.abort==="function"){
+            try{await writer.abort();}catch(_){}
+          }
+          await root.removeEntry(name);
+        }
+      }],
+      ["WebCrypto",async function(){
+        if(!env.crypto||!env.crypto.subtle||typeof env.TextEncoder!=="function")return unsupported();
+        var bytes=new env.TextEncoder().encode("abc");
+        var digest=await env.crypto.subtle.digest("SHA-256",bytes);
+        var hex=Array.from(new Uint8Array(digest),function(b){return ("0"+b.toString(16)).slice(-2);}).join("");
+        if(hex!=="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"){
+          throw new Error("摘要结果不一致");
+        }
+      }]
+    ];
+    return Promise.all(checks.map(async function(check){
+      var timer, result;
+      try{
+        result=await Promise.race([
+          Promise.resolve().then(check[1]),
+          new Promise(function(resolve){timer=setTimeout(function(){resolve({status:"超时，未确认"});},timeoutMs||2500);})
+        ]);
+      }catch(e){
+        var code=e&&e.name;
+        result={status:/^(SecurityError|NotAllowedError|QuotaExceededError)$/.test(code)?"受限":"失败",
+          reason:/^(SecurityError|NotAllowedError|QuotaExceededError|AbortError|InvalidStateError|NotSupportedError|UnknownError)$/.test(code)?code:""};
+      }finally{clearTimeout(timer);}
+      return {name:check[0],status:result?result.status:"通过",reason:result&&result.reason||""};
+    }));
+  }
+  g.WBMiniCore={runLocalSmoke:runLocalSmoke,pathOf:pathOf,validate:validate,upsert:upsert,classifyHealth:classifyHealth,
     probeKnownAgent:probeKnownAgent,memoryAdapter:memoryAdapter,parseLanTargets:parseLanTargets,
     parseLanPorts:parseLanPorts,buildLanPlan:buildLanPlan,probeHttpEndpoint:probeHttpEndpoint,
     isPrivateIPv4:isPrivateIPv4,extractPrivateCandidates:extractPrivateCandidates,detectLocalIPv4:detectLocalIPv4,MAX_LAN_PROBES:MAX_LAN_PROBES};
@@ -289,7 +373,7 @@
   var style=d.createElement("style");
   style.textContent=":root{color-scheme:light dark}body{margin:0;font:14px/1.55 system-ui,sans-serif;background:#f4f6fa;color:#182235}#app{padding:0!important;max-width:none!important;margin:0!important}.wb-mini{max-width:1080px;margin:auto;padding:24px 16px}.wb-mini h1{font-size:24px;margin:0}.wb-mini h2{font-size:18px;margin:0 0 10px}.wb-mini header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.wb-mini .sub{color:#64748b}.wb-mini nav,.wb-mini .actions{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}.wb-mini button,.wb-mini input,.wb-mini textarea,.wb-mini select{font:inherit;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:7px;padding:8px 10px;background:#fff;color:#182235}.wb-mini button{cursor:pointer}.wb-mini button:disabled{opacity:.45;cursor:default}.wb-mini button[aria-current=true],.wb-mini .primary{background:#234d9d;color:#fff;border-color:#234d9d}.wb-mini section{background:#fff;border:1px solid #dbe2ed;border-radius:12px;padding:18px;margin:12px 0}.wb-mini .grid{display:grid;grid-template-columns:minmax(180px,1fr) minmax(0,2.5fr);gap:14px}.wb-mini textarea{width:100%;min-height:220px;font-family:ui-monospace,monospace}.wb-mini input[type=text]{width:100%}.wb-mini .filelist{display:grid;gap:5px;align-content:start}.wb-mini .filelist button{text-align:left;overflow-wrap:anywhere}.wb-mini pre{white-space:pre-wrap;overflow-wrap:anywhere}.wb-mini .pill{font-size:12px;border:1px solid #cbd5e1;border-radius:20px;padding:4px 9px}.wb-mini .status{min-height:22px;overflow-wrap:anywhere}.wb-mini .scan-grid{grid-template-columns:1fr 1fr}.wb-mini #lan-results{max-height:420px;overflow:auto}.wb-mini #lan-progress{font-weight:600}@media(max-width:680px){.wb-mini .scan-grid{grid-template-columns:1fr}}.wb-mini [hidden]{display:none!important}@media(max-width:680px){.wb-mini .grid{grid-template-columns:1fr}.wb-mini{padding:16px 10px}}@media(prefers-color-scheme:dark){body{background:#111827;color:#e5e7eb}.wb-mini section,.wb-mini button,.wb-mini input,.wb-mini textarea,.wb-mini select{background:#1f2937;color:#e5e7eb;border-color:#475569}.wb-mini .sub{color:#a5b4c8}}";
   d.head.appendChild(style);
-  root.innerHTML='<main class="wb-mini"><header><div><h1>Web Bridge Mini</h1><div class="sub">浏览器原生工作区 · 无后端也能使用</div></div><span class="pill" id="mode">Browser Mini</span></header><nav aria-label="工作区"><button data-tab="home">概览</button><button data-tab="files">文件与编辑</button><button data-tab="diag">环境诊断</button><button data-tab="net">服务发现</button><button data-tab="lan">局域网探测</button><button data-tab="tools">工具箱</button></nav><div id="status" class="status" role="status" aria-live="polite"></div><section data-page="home"><h2>本地工作区</h2><p>不连接系统服务也能创建、编辑、导入和导出文本文件。这里的工作区不是操作系统硬盘。</p><p id="storage-state">正在初始化存储…</p><div class="actions"><button data-go="files" class="primary">打开工作区</button><button id="offline">缓存离线入口</button></div><p class="sub">文件权限由浏览器和系统决定。离线缓存需要同源、安全上下文；清除站点数据可能删除工作区。</p></section><section data-page="files" hidden><h2>文件与编辑</h2><div class="actions"><button id="new">新建</button><button id="import">导入文本</button><button id="dir">授权目录</button><button id="backup">备份 JSON</button><button id="restore">恢复 JSON</button><input id="pick" type="file" multiple hidden><input id="restore-pick" type="file" accept=".json,application/json" hidden></div><div id="drop" class="sub">也可将文本文件拖到此区域（导入为副本）。</div><div class="grid"><div><div id="files" class="filelist"></div><div id="mounted"></div></div><div><label for="path">工作区相对路径</label><input id="path" type="text" value="notes.txt"><label for="editor">文本内容</label><textarea id="editor" spellcheck="false"></textarea><div class="actions"><button id="save" class="primary">保存到工作区</button><button id="export">导出文本</button><button id="saveas">授权另存为</button><button id="delete">删除工作区文件</button></div></div></div></section><section data-page="diag" hidden><h2>环境能力</h2><div class="actions"><button id="refresh-diag">重新检测</button><button id="browser-smoke">打开独立兼容性自检</button></div><pre id="diag-out"></pre><p class="sub">API 存在不等于已授权。未执行任意系统命令，也不枚举系统文件。独立自检只测试浏览器本地 API，不会访问外部网络或局域网。</p></section><section data-page="net" hidden><h2>已知本机服务</h2><p>仅在你点击后对已知 Web Bridge 健康接口发起只读请求，不扫描其他端口。连接失败不能证明端口关闭。</p><select id="endpoint" aria-label="已知服务地址"><option>http://127.0.0.1:18999</option><option>http://localhost:18999</option></select><div class="actions"><button id="probe" class="primary">检测健康接口</button></div><pre id="net-out">尚未探测</pre><p class="sub">59997 / 18998 暂不提供未经认证的探测或执行通道。健康响应不会自动解锁完整控制能力。</p></section><section data-page="lan" hidden><h2>局域网探测（浏览器版）</h2><p>输入你有权管理的私网 IPv4 地址。支持单 IP、CIDR（如 192.168.1.0/24）或起止范围。默认仅探测 HTTP/HTTPS 常见端口。</p><div class="grid scan-grid"><div><label for="lan-target">目标地址 / 网段</label><input id="lan-target" type="text" placeholder="例如 192.168.1.0/24" autocomplete="off" spellcheck="false"></div><div><label for="lan-ports">HTTP/HTTPS 端口（逗号分隔）</label><input id="lan-ports" type="text" value="80,443,8080,18999" autocomplete="off" spellcheck="false"></div></div><div class="actions"><button id="lan-local-ip">尝试识别本机 IP</button><button id="lan-start" class="primary">开始探测</button><button id="lan-stop" disabled>停止</button></div><p class="sub" id="lan-local-hint">可选：使用不配置 STUN 服务器的 WebRTC 主机候选尝试读取本机 IPv4；浏览器可能通过 mDNS 隐藏地址。不会上传地址。</p><p class="sub" id="lan-warning">仅发送不带凭据、无请求正文的 HEAD 请求；最多 256 个地址、16 个端口、1024 次请求。不会执行命令或写入目标设备。</p><pre id="lan-progress" class="status">尚未开始</pre><pre id="lan-results">结果将在这里显示。</pre><p class="sub">能力边界：浏览器没有原始 TCP/UDP/ICMP 套接字，因此这不是完整 Nmap。这里只能尝试 HTTP/HTTPS；SSH、SMB、UDP 服务无法识别。无响应统一标记为“不确定”，不能据此认定端口关闭。HTTPS 页面访问 HTTP 私网地址可能受混合内容或本地网络访问权限限制。</p></section><section data-page="tools" hidden><h2>本地文本工具</h2><textarea id="tool-in" placeholder="输入文本"></textarea><div class="actions"><button id="encode">Base64 编码</button><button id="decode">Base64 解码</button><button id="hash">SHA-256</button><button id="json">JSON 格式化</button></div><textarea id="tool-out" readonly aria-label="工具输出"></textarea></section></main>';
+  root.innerHTML='<main class="wb-mini"><header><div><h1>Web Bridge Mini</h1><div class="sub">浏览器原生工作区 · 无后端也能使用</div></div><span class="pill" id="mode">Browser Mini</span></header><nav aria-label="工作区"><button data-tab="home">概览</button><button data-tab="files">文件与编辑</button><button data-tab="diag">环境诊断</button><button data-tab="net">服务发现</button><button data-tab="lan">局域网探测</button><button data-tab="tools">工具箱</button></nav><div id="status" class="status" role="status" aria-live="polite"></div><section data-page="home"><h2>本地工作区</h2><p>不连接系统服务也能创建、编辑、导入和导出文本文件。这里的工作区不是操作系统硬盘。</p><p id="storage-state">正在初始化存储…</p><div class="actions"><button data-go="files" class="primary">打开工作区</button><button id="offline">缓存离线入口</button></div><p class="sub">文件权限由浏览器和系统决定。离线缓存需要同源、安全上下文；清除站点数据可能删除工作区。</p></section><section data-page="files" hidden><h2>文件与编辑</h2><div class="actions"><button id="new">新建</button><button id="import">导入文本</button><button id="dir">授权目录</button><button id="backup">备份 JSON</button><button id="restore">恢复 JSON</button><input id="pick" type="file" multiple hidden><input id="restore-pick" type="file" accept=".json,application/json" hidden></div><div id="drop" class="sub">也可将文本文件拖到此区域（导入为副本）。</div><div class="grid"><div><div id="files" class="filelist"></div><div id="mounted"></div></div><div><label for="path">工作区相对路径</label><input id="path" type="text" value="notes.txt"><label for="editor">文本内容</label><textarea id="editor" spellcheck="false"></textarea><div class="actions"><button id="save" class="primary">保存到工作区</button><button id="export">导出文本</button><button id="saveas">授权另存为</button><button id="delete">删除工作区文件</button></div></div></div></section><section data-page="diag" hidden><h2>环境能力</h2><div class="actions"><button id="refresh-diag">重新检测</button><button id="browser-smoke">运行当前页自检</button></div><pre id="diag-out"></pre><p class="sub">自检只使用浏览器私有存储和加密 API，不访问网络或宿主文件，也不申请权限。不测试宿主策略是否生效。</p><label for="smoke-report">自检报告（可手动选中文字）</label><textarea id="smoke-report" readonly spellcheck="false">尚未运行。</textarea></section><section data-page="net" hidden><h2>已知本机服务</h2><p>仅在你点击后对已知 Web Bridge 健康接口发起只读请求，不扫描其他端口。连接失败不能证明端口关闭。</p><select id="endpoint" aria-label="已知服务地址"><option>http://127.0.0.1:18999</option><option>http://localhost:18999</option></select><div class="actions"><button id="probe" class="primary">检测健康接口</button></div><pre id="net-out">尚未探测</pre><p class="sub">59997 / 18998 暂不提供未经认证的探测或执行通道。健康响应不会自动解锁完整控制能力。</p></section><section data-page="lan" hidden><h2>局域网探测（浏览器版）</h2><p>输入你有权管理的私网 IPv4 地址。支持单 IP、CIDR（如 192.168.1.0/24）或起止范围。默认仅探测 HTTP/HTTPS 常见端口。</p><div class="grid scan-grid"><div><label for="lan-target">目标地址 / 网段</label><input id="lan-target" type="text" placeholder="例如 192.168.1.0/24" autocomplete="off" spellcheck="false"></div><div><label for="lan-ports">HTTP/HTTPS 端口（逗号分隔）</label><input id="lan-ports" type="text" value="80,443,8080,18999" autocomplete="off" spellcheck="false"></div></div><div class="actions"><button id="lan-local-ip">尝试识别本机 IP</button><button id="lan-start" class="primary">开始探测</button><button id="lan-stop" disabled>停止</button></div><p class="sub" id="lan-local-hint">可选：使用不配置 STUN 服务器的 WebRTC 主机候选尝试读取本机 IPv4；浏览器可能通过 mDNS 隐藏地址。不会上传地址。</p><p class="sub" id="lan-warning">仅发送不带凭据、无请求正文的 HEAD 请求；最多 256 个地址、16 个端口、1024 次请求。不会执行命令或写入目标设备。</p><pre id="lan-progress" class="status">尚未开始</pre><pre id="lan-results">结果将在这里显示。</pre><p class="sub">能力边界：浏览器没有原始 TCP/UDP/ICMP 套接字，因此这不是完整 Nmap。这里只能尝试 HTTP/HTTPS；SSH、SMB、UDP 服务无法识别。无响应统一标记为“不确定”，不能据此认定端口关闭。HTTPS 页面访问 HTTP 私网地址可能受混合内容或本地网络访问权限限制。</p></section><section data-page="tools" hidden><h2>本地文本工具</h2><textarea id="tool-in" placeholder="输入文本"></textarea><div class="actions"><button id="encode">Base64 编码</button><button id="decode">Base64 解码</button><button id="hash">SHA-256</button><button id="json">JSON 格式化</button></div><textarea id="tool-out" readonly aria-label="工具输出"></textarea></section></main>';
   function el(id){return d.getElementById(id);}
   function tell(s){el("status").textContent=String(s);}
   function err(e){tell(e && e.message ? e.message : String(e));}
@@ -401,11 +485,20 @@
     }).catch(function(){});
   }
   el("refresh-diag").onclick=diag;
-  el("browser-smoke").onclick=function(){
-    var base=g.__WB_MINI_ROOT__||new URL("./",g.location.href).href;
-    var target=new URL("tests/browser-smoke.html",base).href;
-    g.open(target,"_blank","noopener,noreferrer");
-    tell("已尝试打开独立兼容性自检；若新标签被拦截，请手动打开："+target);
+  el("browser-smoke").onclick=async function(){
+    var button=this, out=el("smoke-report");
+    button.disabled=true;
+    out.value="正在检测浏览器私有能力…";
+    try{
+      var rows=await runLocalSmoke(g);
+      out.value=["Web Bridge Mini · 浏览器本地自检",
+        "安全上下文："+(g.isSecureContext?"是":"否"),
+        "工作区存储："+(store?store.name:"未就绪")].concat(rows.map(function(row){
+          return row.name+"："+row.status+(row.reason?"（"+row.reason+"）":"");
+        }),["未测试：系统文件、进程执行、局域网访问。"]).join("\n");
+      tell("当前页自检完成。");
+    }catch(_){out.value="自检未完成；不能据此判断沙箱规则。";}
+    finally{button.disabled=false;}
   };
   el("probe").onclick=function(){
     var button=this;button.disabled=true;el("net-out").textContent="正在检测…";
