@@ -404,7 +404,7 @@
   el("browser-smoke").onclick=function(){
     var base=g.__WB_MINI_ROOT__||new URL("./",g.location.href).href;
     var target=new URL("tests/browser-smoke.html",base).href;
-    g.open(target,"_blank");
+    g.open(target,"_blank","noopener,noreferrer");
     tell("已尝试打开独立兼容性自检；若新标签被拦截，请手动打开："+target);
   };
   el("probe").onclick=function(){
