@@ -282,7 +282,7 @@
         timer = setTimeout(function () { resolve({status:"超时，未确认"}); }, timeout);
       });
       return Promise.race([
-        Promise.resolve().then(check[1]).then(function () { return {status:"通过"}; }),
+        Promise.resolve().then(check[1]).then(function (result) { return result && result.status ? result : {status:"通过"}; }),
         timeoutResult
       ]).catch(function (error) {
         var name = error && error.name ? error.name : "Error";
