@@ -48,6 +48,9 @@ export function normalizeBaseUrl(rawInput) {
   if (!value) {
     throw new Error("请填写服务端地址（如 http://127.0.0.1:18999）");
   }
+  if (/^[a-z][a-z0-9+.-]*:/i.test(value) && !/^https?:\/\//i.test(value)) {
+    throw new Error("仅支持 HTTP 或 HTTPS 协议");
+  }
   if (!/^https?:\/\//i.test(value)) {
     value = "http://" + value;
   }
