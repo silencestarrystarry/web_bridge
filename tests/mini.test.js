@@ -92,3 +92,16 @@ test("LAN discovery is explicit and not started during Mini boot",()=>{
   assert.doesNotMatch(mini,/startLanScan\(\);/);
   assert.match(mini,/method:"HEAD",mode:"no-cors",credentials:"omit"/);
 });
+
+test("local IP hint accepts only private IPv4 host candidates and uses no STUN",()=>{
+  const candidates=[
+    "candidate:1 1 udp 2122260223 192.168.1.42 53321 typ host",
+    "candidate:2 1 udp 2122260222 8.8.8.8 53322 typ host",
+    "candidate:3 1 udp 2122260221 169.254.0.8 53323 typ host",
+    "candidate:4 1 udp 2122260220 device.local 53324 typ host"
+  ].join("\n");
+  assert.equal(c.extractPrivateCandidates(candidates).join(","),"192.168.1.42,169.254.0.8");
+  const mini=readFileSync(new URL("../src/mini.js",import.meta.url),"utf8");
+  assert.match(mini,/iceServers:\[\]/);
+  assert.doesNotMatch(mini,/stun:/i);
+});
