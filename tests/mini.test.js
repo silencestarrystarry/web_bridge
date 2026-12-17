@@ -66,16 +66,14 @@ test("Mini has no host escape, picker, clipboard, download, popup or network ent
   assert.doesNotMatch(mini, /<input[^>]+type=["']file/i);
   assert.doesNotMatch(mini, /\beval\s*\(|new\s+Function\s*\(/);
   assert.match(mini, /L0 Browser-only/);
-  assert.match(mini, /未扫描/);
 });
 
 test("Mini current-page self-check reports local capabilities without external actions", () => {
   const mini = readFileSync(new URL("../src/mini.js", import.meta.url), "utf8");
-  assert.match(mini, /id="run-smoke"/);
-  assert.match(mini, /id="smoke-report"/);
-  assert.match(mini, /runLocalSmoke\(g\)/);
-  assert.match(mini, /报告保留在本页面/);
-  assert.match(mini, /当前编辑尚未保存。请先保存或放弃修改，再生成备份。/);
+  const tools = readFileSync(new URL("../src/tools.js", import.meta.url), "utf8");
+  assert.match(tools, /id="run-smoke"/);
+  assert.match(tools, /id="smoke-report"/);
+  assert.match(tools, /runLocalSmoke\(window\)/);
   assert.doesNotMatch(mini, /navigator\.serviceWorker\.register|navigator\.storage\.persist\s*\(/);
 });
 

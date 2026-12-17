@@ -1,16 +1,22 @@
-/* Browser-first entry. No service probes, remote configuration or full runtime imports. */
+// Only local, fixed assets are executable. An unavailable service never blocks Mini.
 (function () {
   "use strict";
-  var app = document.getElementById("app");
-  if (!app) { app = document.createElement("div"); app.id = "app"; document.body.appendChild(app); }
-  var script = document.currentScript;
-  var root = new URL("../", script && script.src ? script.src : location.href).href;
-  window.__WB_MINI_ROOT__ = root;
-  var mini = document.createElement("script");
-  mini.src = new URL("src/mini.js", root).href;
-  mini.onload = function () {};
-  mini.onerror = function () {
-    app.textContent = "Mini 加载失败。请检查静态资源是否可访问，或使用已保存的离线版本。";
-  };
-  document.head.appendChild(mini);
+  const root = new URL("../", document.currentScript.src);
+  const css = document.createElement("link");
+  css.rel = "stylesheet";
+  css.href = new URL("styles/workbench.css", root);
+  document.head.appendChild(css);
+  const app = document.getElementById("app") || document.body.appendChild(document.createElement("div"));
+  app.id = "app";
+  const files = [
+    "src/mini.js", "src/icons.js", "src/bridge.js", "src/shell.js",
+    "src/http.js", "src/tools.js", "src/workspace.js", "src/service.js"
+  ];
+  for (const file of files) {
+    const script = document.createElement("script");
+    script.async = false;
+    script.src = new URL(file, root);
+    script.onerror = () => { app.textContent = "无法载入 " + file + "，请检查文件是否完整。"; };
+    document.head.appendChild(script);
+  }
 })();

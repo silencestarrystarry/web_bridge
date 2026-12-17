@@ -138,7 +138,7 @@
     if (name === "pwd") return {doc:doc, output:"/workspace"};
     if (name === "whoami") return {doc:doc, output:"browser-mini（虚拟身份；不代表 Windows 系统账户）"};
     if (name === "info") return {doc:doc, output:"运行级别：L0 Browser-only\n存储文件："+files.length+
-      "\n系统命令：不可用\n本地服务：未连接"};
+      "\n系统命令：不可用"};
     if (name === "ls") {
       var prefix = args.trim().replace(/^\/+|\/+$/g, "");
       var listed = files.filter(function (file) { return !prefix || file.path.indexOf(prefix) === 0; })
@@ -295,8 +295,9 @@
     }));
   }
 
+  function available(read) { try { return !!read(); } catch (_) { return false; } }
   function capabilities() {
-    var nav = g.navigator || {}, storage = nav.storage || {};
+    var nav = g.navigator || {};
     return [
       ["JavaScript", true],
       ["安全上下文", g.isSecureContext === true],
@@ -304,11 +305,11 @@
       ["WebSocket API（仅检测存在）", typeof g.WebSocket === "function"],
       ["WebRTC API（仅检测存在）", typeof g.RTCPeerConnection === "function"],
       ["Web Worker API（仅检测存在）", typeof g.Worker === "function"],
-      ["IndexedDB API", !!g.indexedDB],
-      ["OPFS API", typeof storage.getDirectory === "function"],
-      ["WebCrypto API", !!(g.crypto && g.crypto.subtle)],
+      ["IndexedDB API", available(function () { return g.indexedDB; })],
+      ["OPFS API", available(function () { return nav.storage && typeof nav.storage.getDirectory === "function"; })],
+      ["WebCrypto API", available(function () { return g.crypto && g.crypto.subtle; })],
       ["WebAssembly API", !!g.WebAssembly],
-      ["Service Worker API（仅检测存在）", !!nav.serviceWorker]
+      ["Service Worker API（仅检测存在）", available(function () { return nav.serviceWorker; })]
     ].map(function (item) {
       return {name:item[0], status:item[1] ? "API 存在（实际能力另行验证）" : "未提供或被限制"};
     });
@@ -319,285 +320,4 @@
     runMiniCommand:runMiniCommand, runLocalSmoke:runLocalSmoke,
     capabilities:capabilities, chooseStorage:chooseStorage
   };
-  if (!g.document) return;
-
-  var d = g.document, root = d.getElementById("app") || d.body;
-  var style = d.createElement("style");
-  style.textContent =
-    ":root{color-scheme:light dark}body{margin:0;font:14px/1.55 system-ui,sans-serif;background:#f3f5f9;color:#172033}" +
-    "#app{padding:0!important;max-width:none!important;margin:0!important}.wb-mini{max-width:1080px;margin:auto;padding:22px 16px}" +
-    ".wb-mini h1{font-size:23px;margin:0}.wb-mini h2{font-size:18px;margin:0 0 10px}" +
-    ".wb-mini header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}" +
-    ".wb-mini .sub{color:#64748b}.wb-mini nav,.wb-mini .actions{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}" +
-    ".wb-mini button,.wb-mini input,.wb-mini textarea{font:inherit;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:8px;padding:9px 11px;background:#fff;color:#172033}" +
-    ".wb-mini button{cursor:pointer}.wb-mini button:disabled{opacity:.45;cursor:default}" +
-    ".wb-mini button[aria-current=true],.wb-mini .primary{background:#244e9a;color:#fff;border-color:#244e9a}" +
-    ".wb-mini section{background:#fff;border:1px solid #d9e0ea;border-radius:12px;padding:17px;margin:12px 0}" +
-    ".wb-mini .workspace{display:grid;grid-template-columns:minmax(160px,1fr) minmax(0,2.4fr);gap:14px}" +
-    ".wb-mini .filelist{display:grid;gap:6px;align-content:start}.wb-mini .filelist button{text-align:left;overflow-wrap:anywhere}" +
-    ".wb-mini textarea{width:100%;min-height:210px;font-family:ui-monospace,monospace;resize:vertical}" +
-    ".wb-mini #editor{min-height:320px}.wb-mini #backup-text{min-height:130px}.wb-mini #shell-output{min-height:240px;background:#111827;color:#d1fae5}" +
-    ".wb-mini input[type=text]{width:100%}.wb-mini label{display:block;margin:9px 0 4px}" +
-    ".wb-mini .pill{font-size:12px;border:1px solid #cbd5e1;border-radius:20px;padding:4px 9px}" +
-    ".wb-mini .status{min-height:22px;overflow-wrap:anywhere}.wb-mini pre{white-space:pre-wrap;overflow-wrap:anywhere}" +
-    ".wb-mini [hidden]{display:none!important}@media(max-width:680px){.wb-mini{padding:15px 10px}.wb-mini .workspace{grid-template-columns:1fr}.wb-mini section{padding:12px}}" +
-    "@media(prefers-color-scheme:dark){body{background:#111827;color:#e5e7eb}.wb-mini section,.wb-mini button,.wb-mini input,.wb-mini textarea{background:#1f2937;color:#e5e7eb;border-color:#475569}.wb-mini .sub{color:#a5b4c8}.wb-mini .pill{border-color:#64748b}}";
-  d.head.appendChild(style);
-
-  root.innerHTML =
-    '<main class="wb-mini">' +
-    '<header><div><h1>Web Bridge Mini</h1><div class="sub">L0 · 当前浏览器内运行 · 不依赖本地服务</div></div><span class="pill" id="mode">Browser-only</span></header>' +
-    '<nav aria-label="工作区"><button data-tab="home">概览</button><button data-tab="workspace">虚拟文件</button><button data-tab="shell">Mini Shell</button><button data-tab="diag">环境诊断</button><button data-tab="tools">文本工具</button></nav>' +
-    '<div id="status" class="status" role="status" aria-live="polite"></div>' +
-    '<section data-page="home"><h2>浏览器工作区</h2><p>这里是浏览器私有虚拟文件系统，不是 Windows 磁盘，也不会访问宿主文件。</p>' +
-    '<p id="storage-state">正在初始化存储…</p><div class="actions"><button data-go="workspace" class="primary">打开虚拟文件</button><button data-go="diag">运行环境诊断</button><button data-go="shell">打开 Mini Shell</button></div>' +
-    '<p class="sub">L0 不连接 59997、18998、18999，不扫描网络，不调用系统组件。浏览器权限不可用时自动降级到内存。</p></section>' +
-    '<section data-page="workspace" hidden><h2>虚拟文件与文本编辑</h2><div class="actions"><button id="new-file">新建文件</button><button id="save-file" class="primary">保存</button><button id="discard-file">放弃修改</button><button id="delete-file">删除</button><button id="cancel-delete" hidden>取消删除</button></div>' +
-    '<div class="workspace"><div><div id="files" class="filelist"></div><p class="sub">文件保存在当前网站的浏览器私有存储中。</p></div><div><label for="path">虚拟路径</label><input id="path" type="text" value="notes.txt" autocomplete="off" spellcheck="false"><label for="editor">文本内容</label><textarea id="editor" spellcheck="false"></textarea><p class="sub" id="edit-state">未修改</p></div></div>' +
-    '<h3>文本备份与恢复</h3><div class="actions"><button id="make-backup">生成备份文本</button><button id="restore-backup">从文本恢复</button></div><textarea id="backup-text" spellcheck="false" placeholder="备份 JSON 将显示在这里；也可以粘贴之前保存的 JSON 文本。"></textarea>' +
-    '<p class="sub">不使用文件选择器、剪贴板 API 或下载。备份只在当前页面文本框中生成。</p></section>' +
-    '<section data-page="shell" hidden><h2>Mini Shell</h2><p>这是虚拟工作区命令行，不是系统终端。只支持有限的文件操作命令，不执行 PowerShell、CMD、Python 或任意 JavaScript。</p>' +
-    '<label for="shell-command">命令</label><input id="shell-command" type="text" placeholder="输入 help 查看命令" autocomplete="off" spellcheck="false"><div class="actions"><button id="run-command" class="primary">运行</button><button id="clear-terminal">清空输出</button></div>' +
-    '<textarea id="shell-output" readonly spellcheck="false">Mini Shell 已就绪。输入 help 查看支持的命令。</textarea></section>' +
-    '<section data-page="diag" hidden><h2>环境诊断</h2><div class="actions"><button id="refresh-diag">刷新能力列表</button><button id="run-smoke" class="primary">运行当前页自检</button></div>' +
-    '<pre id="diag-out"></pre><label for="smoke-report">本地自检报告（可在当前页面查看和选择文本）</label><textarea id="smoke-report" readonly spellcheck="false">尚未运行。</textarea>' +
-    '<p class="sub">自检只测试浏览器私有存储、WebCrypto 和 WebAssembly；不会访问网络、局域网、宿主文件或系统进程。</p></section>' +
-    '<section data-page="tools" hidden><h2>文本工具</h2><label for="tool-input">输入文本</label><textarea id="tool-input" placeholder="输入文本、JSON 或 Base64"></textarea>' +
-    '<div class="actions"><button id="encode">Base64 编码</button><button id="decode">Base64 解码</button><button id="hash">SHA-256</button><button id="format-json">JSON 格式化</button></div>' +
-    '<label for="tool-output">处理结果</label><textarea id="tool-output" readonly></textarea></section></main>';
-
-  function el(id) { return d.getElementById(id); }
-  function tell(message) { el("status").textContent = String(message); }
-  function errorText(error) { return error && error.message ? error.message : String(error); }
-  function tab(name) {
-    Array.prototype.forEach.call(root.querySelectorAll("[data-page]"), function (page) {
-      page.hidden = page.getAttribute("data-page") !== name;
-    });
-    Array.prototype.forEach.call(root.querySelectorAll("[data-tab]"), function (button) {
-      button.setAttribute("aria-current", String(button.getAttribute("data-tab") === name));
-    });
-  }
-  Array.prototype.forEach.call(root.querySelectorAll("[data-tab],[data-go]"), function (button) {
-    button.onclick = function () {
-      var target = button.getAttribute("data-tab") || button.getAttribute("data-go");
-      if (target === "workspace" && dirty) {
-        tell("当前编辑尚未保存。请先保存或放弃修改，再切换文件。");
-        return;
-      }
-      tab(target);
-    };
-  });
-
-  var doc = {version:1, files:[]}, store = null, queue = Promise.resolve();
-  var selected = "", dirty = false, ready = false, deletePending = false;
-
-  function redraw() {
-    var list = el("files");
-    list.textContent = "";
-    doc.files.slice().sort(function (a, b) { return a.path.localeCompare(b.path); }).forEach(function (file) {
-      var button = d.createElement("button");
-      button.textContent = file.path;
-      button.setAttribute("aria-current", String(selected === file.path));
-      button.onclick = function () {
-        if (dirty) { tell("当前编辑尚未保存。请先保存或放弃修改。"); return; }
-        openFile(file);
-      };
-      list.appendChild(button);
-    });
-    el("storage-state").textContent = "存储：" + (store ? store.name : "未就绪") +
-      " · " + doc.files.length + " 个文本文件";
-    el("edit-state").textContent = dirty ? "有未保存修改" : "未修改";
-    el("delete-file").disabled = !selected;
-  }
-  function openFile(file) {
-    selected = file.path;
-    el("path").value = file.path;
-    el("editor").value = file.text;
-    dirty = false;
-    deletePending = false;
-    el("delete-file").textContent = "删除";
-    el("cancel-delete").hidden = true;
-    redraw();
-  }
-  function persist(next) {
-    if (!ready || !store) return Promise.reject(new Error("存储尚未就绪"));
-    var operation = queue.catch(function () {}).then(function () { return store.save(next); })
-      .then(function () { doc = next; redraw(); });
-    queue = operation;
-    return operation;
-  }
-  function saveCurrent() {
-    try {
-      var path = pathOf(el("path").value), text = el("editor").value;
-      var next = upsert(doc, path, text);
-      return persist(next).then(function () {
-        selected = path; dirty = false; deletePending = false; redraw();
-        tell("已保存到浏览器私有工作区：" + path);
-      });
-    } catch (error) { return Promise.reject(error); }
-  }
-  el("path").oninput = el("editor").oninput = function () { dirty = true; redraw(); };
-  el("new-file").onclick = function () {
-    if (dirty) { tell("当前编辑尚未保存。请先保存或放弃修改，再新建文件。"); return; }
-    var name = "notes.txt", index = 2;
-    while (doc.files.some(function (file) { return file.path === name; })) name = "notes-" + index++ + ".txt";
-    selected = ""; el("path").value = name; el("editor").value = ""; dirty = true;
-    deletePending = false; redraw(); tell("新文件草稿已创建；点击保存后写入浏览器工作区。");
-  };
-  el("save-file").onclick = function () { saveCurrent().catch(function (error) { tell(errorText(error)); }); };
-  el("discard-file").onclick = function () {
-    if (selected) {
-      var current = doc.files.find(function (file) { return file.path === selected; });
-      if (current) openFile(current);
-      else openFile({path:selected, text:""});
-    } else { el("editor").value = ""; dirty = false; redraw(); }
-    tell("已放弃未保存修改。");
-  };
-  el("delete-file").onclick = function () {
-    if (!selected) { tell("请先选择一个已保存的虚拟文件。"); return; }
-    if (!deletePending) {
-      deletePending = true; el("delete-file").textContent = "再次点击确认删除";
-      el("cancel-delete").hidden = false; tell("再次点击“确认删除”才会删除虚拟文件。"); return;
-    }
-    var target = selected;
-    var next = validate({version:1, files:doc.files.filter(function (file) { return file.path !== target; })});
-    persist(next).then(function () {
-      selected = ""; el("path").value = "notes.txt"; el("editor").value = ""; dirty = false;
-      deletePending = false; el("delete-file").textContent = "删除"; el("cancel-delete").hidden = true;
-      redraw(); tell("已删除虚拟文件：" + target);
-    }).catch(function (error) { tell(errorText(error)); });
-  };
-  el("cancel-delete").onclick = function () {
-    deletePending = false; el("delete-file").textContent = "删除";
-    el("cancel-delete").hidden = true; tell("已取消删除。");
-  };
-  el("make-backup").onclick = function () {
-    if (dirty) { tell("当前编辑尚未保存。请先保存或放弃修改，再生成备份。"); return; }
-    el("backup-text").value = JSON.stringify(doc, null, 2);
-    tell("备份 JSON 已生成在文本框中；不会下载或访问剪贴板。");
-  };
-  el("restore-backup").onclick = function () {
-    if (dirty) { tell("当前编辑尚未保存。请先保存或放弃修改，再恢复备份。"); return; }
-    try {
-      var next = validate(JSON.parse(el("backup-text").value));
-      persist(next).then(function () {
-        selected = ""; el("path").value = "notes.txt"; el("editor").value = ""; dirty = false;
-        redraw(); tell("已从文本备份恢复 " + doc.files.length + " 个文件。");
-      }).catch(function (error) { tell(errorText(error)); });
-    } catch (error) { tell("备份无效：" + errorText(error)); }
-  };
-
-  function diag() {
-    var lines = capabilities().map(function (item) { return item.name + "： " + item.status; });
-    var embedded = false;
-    try { embedded = g.top !== g.self; } catch (_) { embedded = true; }
-    lines.push("当前来源：" + (g.location && g.location.origin || "未知"));
-    lines.push("来源协议：" + (g.location && g.location.protocol || "未知"));
-    lines.push("页面位置：" + (embedded ? "iframe" : "顶层页面"));
-    lines.push("运行级别：L0 Browser-only");
-    lines.push("本地服务：未连接、未探测");
-    lines.push("局域网：未扫描");
-    lines.push("宿主文件与系统进程：未访问");
-    lines.push("系统命令执行：不提供");
-    lines.push("文件选择器、剪贴板和下载：不使用");
-    lines.push("当前存储：" + (store ? store.name : "未就绪"));
-    el("diag-out").textContent = lines.join("\n");
-    if (g.navigator && g.navigator.storage && typeof g.navigator.storage.estimate === "function") {
-      g.navigator.storage.estimate().then(function (estimate) {
-        el("diag-out").textContent += "\n站点存储估算：" +
-          Math.round((estimate.usage || 0) / 1024) + " KiB / " +
-          Math.round((estimate.quota || 0) / 1024) + " KiB";
-      }).catch(function () {});
-    }
-  }
-  el("refresh-diag").onclick = diag;
-  el("run-smoke").onclick = function () {
-    var button = this, output = el("smoke-report");
-    button.disabled = true; output.value = "正在检测浏览器私有能力…";
-    runLocalSmoke(g).then(function (rows) {
-      var report = {
-        level:"L0 Browser-only", generatedAt:new Date().toISOString(),
-        secureContext:g.isSecureContext === true, storage:store ? store.name : "未就绪",
-        results:rows,
-        boundaries:[
-          "未访问宿主文件或系统进程",
-          "未发送网络请求或扫描局域网",
-          "未连接本地 Agent 或远程执行服务",
-          "未调用文件选择器、剪贴板、下载或弹窗"
-        ]
-      };
-      output.value = JSON.stringify(report, null, 2);
-      tell("当前页自检完成；报告保留在本页面。");
-    }).catch(function () {
-      output.value = "自检未完成。无法据此判断宿主沙箱规则是否完备。";
-      tell("自检未完成。");
-    }).finally(function () { button.disabled = false; });
-  };
-
-  function appendShell(text) {
-    var output = el("shell-output");
-    output.value += (output.value ? "\n" : "") + String(text);
-    output.scrollTop = output.scrollHeight;
-  }
-  function executeShell() {
-    var command = el("shell-command").value;
-    if (!command.trim()) return;
-    el("shell-command").value = "";
-    var result;
-    try { result = runMiniCommand(doc, command); }
-    catch (error) { appendShell("> " + command + "\n" + errorText(error)); return; }
-    if (result.clear) { el("shell-output").value = ""; return; }
-    var commit = result.doc === doc ? Promise.resolve() : persist(result.doc);
-    commit.then(function () { appendShell("> " + command + "\n" + result.output); })
-      .catch(function (error) { appendShell("> " + command + "\n保存失败：" + errorText(error)); });
-  }
-  el("run-command").onclick = executeShell;
-  el("shell-command").onkeydown = function (event) {
-    if (event.key === "Enter") { event.preventDefault(); executeShell(); }
-  };
-  el("clear-terminal").onclick = function () { el("shell-output").value = ""; };
-
-  function setToolOutput(value) { el("tool-output").value = String(value); }
-  el("encode").onclick = function () {
-    try {
-      var bytes = new TextEncoder().encode(el("tool-input").value), raw = "";
-      for (var i = 0; i < bytes.length; i++) raw += String.fromCharCode(bytes[i]);
-      setToolOutput(g.btoa(raw));
-    } catch (error) { tell(errorText(error)); }
-  };
-  el("decode").onclick = function () {
-    try {
-      var raw = g.atob(el("tool-input").value.trim()), bytes = new Uint8Array(raw.length);
-      for (var i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-      setToolOutput(new TextDecoder("utf-8", {fatal:true}).decode(bytes));
-    } catch (error) { tell("Base64 解码失败：" + errorText(error)); }
-  };
-  el("hash").onclick = function () {
-    if (!g.crypto || !g.crypto.subtle) { tell("当前环境不提供 WebCrypto。"); return; }
-    g.crypto.subtle.digest("SHA-256", new TextEncoder().encode(el("tool-input").value))
-      .then(function (digest) {
-        setToolOutput(Array.prototype.map.call(new Uint8Array(digest), function (byte) {
-          return ("0" + byte.toString(16)).slice(-2);
-        }).join(""));
-      }).catch(function (error) { tell(errorText(error)); });
-  };
-  el("format-json").onclick = function () {
-    try { setToolOutput(JSON.stringify(JSON.parse(el("tool-input").value), null, 2)); }
-    catch (error) { tell("JSON 格式无效：" + errorText(error)); }
-  };
-
-  tab("home");
-  diag();
-  chooseStorage().then(function (adapter) {
-    store = adapter;
-    return adapter.load();
-  }).then(function (value) {
-    if (value !== undefined) doc = validate(value);
-    ready = true; redraw(); diag(); tell("L0 工作区已就绪。");
-  }).catch(function (error) {
-    store = memoryAdapter(); ready = true; doc = {version:1, files:[]};
-    redraw(); diag();
-    tell("已有浏览器存储无法读取，未覆盖原数据；当前改用临时内存工作区。原因：" +
-      (error && error.name ? error.name : "读取失败"));
-  });
 })(typeof globalThis !== "undefined" ? globalThis : window);
