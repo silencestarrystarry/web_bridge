@@ -1651,6 +1651,9 @@ window.WBIcons = {
       <h2>启动本地服务</h2>
       <p>在宿主机项目目录运行下方命令，再点击连接。也可以直接使用浏览器工具箱。</p>
       <pre class="code">python start.py</pre>
+      ${location.origin === "https://silencestarrystarry.github.io" ? `
+        <p>请使用 <a href="https://github.com/silencestarrystarry/web_bridge/archive/refs/heads/codex/web-bridge-v5-workbench.zip">V5 源码包</a> 中的启动器。解压后在项目目录运行命令。浏览器询问本地网络访问权限时，选择允许，再点「连接」。</p>
+        <p>只使用浏览器工具箱时，可打开 <a href="?mode=mini">纯前端模式</a>，跳过本地连接。</p>` : ""}
       <p>MuMu 使用宿主机地址。请在连接设置中填写实际可达的服务地址，或直接打开该服务托管的工作台。</p>
     </div>`,button("edit-host","Settings2","连接设置","bare"));
   page("lab",`

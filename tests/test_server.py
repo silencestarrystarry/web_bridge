@@ -73,6 +73,39 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(json.loads(body)["query"], {"item": ["x", "y"]})
         self.assertEqual(json.loads(body)["body"], "中文")
 
+    def test_pages_preflight_and_diagnostics(self):
+        origin = "https://silencestarrystarry.github.io"
+        for path, method in (("/api/health", "GET"), ("/api/echo", "POST"), ("/api/mock", "POST")):
+            status, headers, _ = self.send(path, "OPTIONS", headers={
+                "Origin": origin, "Access-Control-Request-Method": method,
+                "Access-Control-Request-Headers": "content-type",
+                "Access-Control-Request-Private-Network": "true",
+            })
+            self.assertEqual(status, 204)
+            self.assertEqual(headers["Access-Control-Allow-Origin"], origin)
+            self.assertEqual(headers["Access-Control-Allow-Private-Network"], "true")
+            self.assertIn("Content-Type", headers["Access-Control-Allow-Headers"])
+            self.assertIn(method, headers["Access-Control-Allow-Methods"])
+            status, headers, _ = self.send(path, method, "{}" if method == "POST" else None,
+                                           {"Origin": origin, "Content-Type": "application/json"})
+            self.assertEqual(status, 200)
+            self.assertEqual(headers["Access-Control-Allow-Origin"], origin)
+            self.assertNotIn("Access-Control-Allow-Credentials", headers)
+            self.assertNotIn("Access-Control-Allow-Private-Network", headers)
+
+    def test_pages_trust_is_exact_and_can_be_disabled(self):
+        for origin in ("https://other.github.io", "http://silencestarrystarry.github.io",
+                       "https://silencestarrystarry.github.io.example", "https://silencestarrystarry.github.io:444"):
+            for method in ("GET", "OPTIONS"):
+                status, headers, _ = self.send("/api/health", method, headers={
+                    "Origin": origin, "Access-Control-Request-Private-Network": "true"})
+                self.assertEqual(status, 403)
+                self.assertNotIn("Access-Control-Allow-Origin", headers)
+                self.assertNotIn("Access-Control-Allow-Private-Network", headers)
+        self.server.allow_pages = False
+        self.assertEqual(self.send("/api/health", headers={"Origin": "https://silencestarrystarry.github.io"})[0], 403)
+        self.assertEqual(self.send("/api/health")[0], 200)
+
     def test_simulation_is_bounded(self):
         for query in ("status=888", "delay=2001", "delay=-1", "status=X"):
             self.assertEqual(self.send("/api/mock?"+query, "POST", "{}")[0], 400)

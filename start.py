@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parent
+PAGES_ORIGIN = "https://silencestarrystarry.github.io"
 ASSETS = {
     "/": "index.html",
     "/index.html": "index.html",
@@ -30,6 +31,7 @@ class Server(ThreadingHTTPServer):
         self.hosts = {f"{name}:{port}" if port != 80 else name for name in names}
         self.static = static
         self.allow_file = False
+        self.allow_pages = True
         self.ui_origin = None
         self.service = None
         self.lock = threading.Lock()
@@ -69,6 +71,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Origin", self.cors_origin)
             self.send_header("Access-Control-Allow-Methods", "GET, HEAD, POST, OPTIONS")
             self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            # Older browsers may preflight a public-to-loopback connection.
+            if (self.command == "OPTIONS" and self.cors_origin == PAGES_ORIGIN
+                    and self.headers.get("Access-Control-Request-Private-Network") == "true"):
+                self.send_header("Access-Control-Allow-Private-Network", "true")
         self.send_header("Vary", "Origin")
         self.end_headers()
         if self.command != "HEAD" and data:
@@ -99,9 +105,10 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         # Only the read-only public health response accepts an opaque file origin by default.
         allow_file = origin == "null" and (url.path == "/api/health" or self.server.allow_file)
-        self.cors_origin = origin if allow_file or origin == self.server.ui_origin else None
+        allow_pages = self.server.allow_pages and origin == PAGES_ORIGIN
+        self.cors_origin = origin if allow_pages or allow_file or origin == self.server.ui_origin else None
         if origin and origin != "http://" + host and not self.cors_origin:
-            return self.reply(403, {"error": "use the same-origin UI"})
+            return self.reply(403, {"error": "untrusted UI origin"})
         if self.command == "OPTIONS":
             return self.reply(204)
         if url.path == "/api/health" and self.command == "POST":
@@ -137,6 +144,7 @@ def main():
     parser.add_argument("--static", action="store_true", help="Serve only the browser tools")
     parser.add_argument("--open", action="store_true", help="Open the UI in your default browser")
     parser.add_argument("--allow-file", action="store_true", help="Also allow echo and mock from opaque origins")
+    parser.add_argument("--no-pages", action="store_true", help="Disable built-in trust for " + PAGES_ORIGIN)
     parser.add_argument("--ui-origin", help="Trust one additional HTTP(S) frontend origin")
     args = parser.parse_args()
     if args.host.is_unspecified or args.host.is_multicast or not (args.host.is_private or args.host.is_loopback):
@@ -152,6 +160,7 @@ def main():
     except OSError as exc:
         parser.exit(1, f"Cannot bind {args.host}:{args.port} ({exc}). Try --port 19000 or open index.html.\n")
     server.allow_file = args.allow_file
+    server.allow_pages = not args.no_pages
     server.ui_origin = args.ui_origin
     with server:
         url = f"http://{args.host}:{args.port}/" + ("?mode=mini" if args.static else "")

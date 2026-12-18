@@ -6,6 +6,7 @@
 
 | 用法 | 入口 |
 | --- | --- |
+| GitHub Pages | [在线工作台](https://silencestarrystarry.github.io/web_bridge/) · [纯前端模式](https://silencestarrystarry.github.io/web_bridge/?mode=mini) · [单文件版](https://silencestarrystarry.github.io/web_bridge/dist/Web-Bridge.html) |
 | 直接使用 | 打开 `index.html`，或单独复制并打开 `dist/Web-Bridge.html` |
 | Windows 本地服务 | 已安装 Python 3 后，双击 `start.cmd`。默认浏览器会打开工作台，关闭服务窗口即可停止 |
 | 手动启动 | 在项目根目录执行 `python start.py`，打开 [本地工作台](http://127.0.0.1:18999/) |
@@ -14,6 +15,12 @@
 | 端口被占用 | 执行 `python start.py --port 19000 --open`。同源页面自动使用实际端口 |
 
 日常使用无需构建、安装 npm 包或访问外部 CDN。Python 启动器只用标准库。便携 HTML 可用 `node scripts/bundle.mjs` 重新生成。
+
+## 从 GitHub Pages 连接本机
+
+浏览器工具箱打开即可用。要使用回显和响应模拟，先[下载 V5](https://github.com/silencestarrystarry/web_bridge/archive/refs/heads/codex/web-bridge-v5-workbench.zip)，解压后在项目根目录运行 `python start.py`。如果旧版服务已在运行，请先关闭旧窗口。打开在线工作台，按浏览器提示允许本地网络访问。如果已错过首次连接，进入「服务工作台」点击「连接」。浏览器或设备策略阻止跨域访问时，可以直接打开 [本机工作台](http://127.0.0.1:18999/)。
+
+启动器默认仅监听本机。健康检查、回显和响应模拟额外信任 `https://silencestarrystarry.github.io`。浏览器的 Origin 不含路径，因此该账号同域名下的其他页面也在这一范围内。使用 `python start.py --no-pages` 可关闭这项默认授权。该设置不改变旧版服务的权限。
 
 ## 多级加载
 

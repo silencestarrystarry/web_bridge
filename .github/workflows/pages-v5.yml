@@ -1,0 +1,83 @@
+name: Publish Web Bridge V5
+
+on:
+  push:
+    branches: [codex/web-bridge-v5-workbench]
+    paths:
+      - '.github/workflows/pages-v5.yml'
+      - 'index.html'
+      - 'bridge-mini.js'
+      - 'src/*.js'
+      - 'styles/workbench.css'
+      - 'LICENSE-lucide.txt'
+      - 'scripts/bundle.mjs'
+      - 'start.py'
+      - 'server/companion.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-bridge-v5-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/codex/web-bridge-v5-workbench'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: node --test
+      - run: python -m unittest discover -s tests
+      - name: Stage only the browser runtime and portable HTML
+        run: |
+          node scripts/bundle.mjs
+          python - <<'PY'
+          from pathlib import Path
+          from shutil import copyfile
+          from start import ASSETS
+          for name in set(ASSETS.values()) | {"dist/Web-Bridge.html", "LICENSE-lucide.txt"}:
+              target = Path("site") / name
+              target.parent.mkdir(parents=True, exist_ok=True)
+              copyfile(name, target)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-bridge-v5
+          path: site/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pages: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: gh-pages
+      - uses: actions/download-artifact@v5
+        with:
+          name: web-bridge-v5
+          path: .
+      - name: Update the existing Pages branch without deleting legacy links
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          touch .nojekyll
+          git add -f .nojekyll index.html bridge-mini.js src styles/workbench.css dist/Web-Bridge.html LICENSE-lucide.txt
+          if ! git diff --cached --quiet; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m "Publish Web Bridge V5 from $GITHUB_SHA"
+            git push origin HEAD:gh-pages
+          fi
+          # Pushes with GITHUB_TOKEN do not trigger branch-based Pages builds.
+          gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"
