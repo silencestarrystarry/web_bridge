@@ -3,7 +3,7 @@
   const { $, page, button, toast, modal, close, text } = WB;
   const core = WBMiniCore;
   let doc = {version:1,files:[]}, adapter, selected = "", saving = false;
-  let commands = [], cursor = 0;
+  let commands = [], cursor = 0, cwd = "", draft = "";
   page("files",`
     <div class="workspace fill">
       <div class="file-nav stack">
@@ -23,11 +23,15 @@
     <p id="file-note">正在打开浏览器存储…</p>`,
     button("backup","Database","备份与恢复","bare compact-action")+button("create","FilePlus2","新建","compact-action"));
   page("console",`
-    <p>只操作工具箱里的文本文件。输入 help 查看命令，按 ↑ 或 ↓ 浏览历史记录。</p>
+    <div class="row wrap"><p class="fill">分析已导入的数据与浏览器文件。Tab 补全，↑ ↓ 浏览历史，Ctrl+L 清屏。</p>
+    <button id="shell-help">命令参考</button></div>
+    <div class="row wrap shell-presets" id="presets"></div>
     <div class="terminal stack fill">
-      <pre id="out" class="fill" aria-live="polite">Web Bridge · Mini Shell&#10;/workspace</pre>
+      <div class="row"><strong>WEB BRIDGE</strong><span id="cwd" class="fill ellipsis">/workspace</span>
+        <span>浏览器 · <span id="cmd-count"></span> 条命令</span></div>
+      <pre id="out" class="fill" aria-live="polite">输入 help 查看命令，或点击上方示例填入命令行。&#10;示例   schemes | cut 2 | freq&#10;       ports | cut 5 | freq &gt; services.tsv</pre>
       <form class="row" id="shell-form"><span>$</span><input id="command" class="mono fill" spellcheck="false" autocomplete="off" aria-label="Mini 命令" placeholder="help" disabled><button>执行</button></form>
-    </div>`,button("clear-shell","Trash2","清屏","bare"));
+    </div>`,button("copy-shell","Copy","复制输出","bare compact-action")+button("clear-shell","Trash2","清屏","bare compact-action"));
   const find = path => doc.files.find(f=>f.path===path);
   function dirty() {
     const original = find(selected);
@@ -146,27 +150,66 @@
     $("out").scrollTop = $("out").scrollHeight;
   }
   $("clear-shell").onclick = () => { $("out").textContent = ""; };
+  $("copy-shell").onclick = () => WB.copy($("out").textContent);
+  $("cmd-count").textContent=WBTerminal.commands.length;
+  $("shell-help").onclick=async()=>{
+    const result=await WBTerminal.run(doc,"help");
+    modal("命令参考",'<pre class="code" id="cmd-help"></pre>');
+    $("cmd-help").textContent=result.output;
+  };
+  for(const [label,line] of [["主机记录","hosts | head 20"],["服务统计","ports | cut 5 | freq"],
+    ["报告变化","ports | grep 变化"],["协议错误","uris | grep 错误"],["协议分类","schemes | cut 2 | freq"],
+    ["文件列表","ls | sort"],["历史记录","history | tail 10"]]) {
+    const b=text("button",label);
+    b.title=line;
+    b.onclick=()=>{ $("command").value=line; $("command").focus(); };
+    $("presets").append(b);
+  }
   $("command").onkeydown = e => {
+    if(e.isComposing) return;
+    if(e.ctrlKey&&e.key.toLowerCase()==="l") {e.preventDefault();$("clear-shell").click();return;}
+    if(e.key==="Tab"&&!e.shiftKey) {
+      const el=$("command"),s=el.value;
+      if(!s || el.selectionStart!==s.length) return;
+      const word=s.split(/[\s|]/).at(-1),prefix=s.slice(0,s.length-word.length);
+      const root=cwd?cwd+"/":"";
+      const names=prefix.trim()===""||prefix.trim().endsWith("|")?WBTerminal.commands:
+        doc.files.map(f=>f.path).filter(p=>p.startsWith(root)).map(p=>p.slice(root.length));
+      const matches=names.filter(name=>name.startsWith(word));
+      if(!matches.length) return;
+      e.preventDefault();
+      if(matches.length===1) el.value=prefix+(/\s/.test(matches[0])?JSON.stringify(matches[0]):matches[0])+" ";
+      else print(matches.join("  "));
+      return;
+    }
     if (!["ArrowUp","ArrowDown"].includes(e.key)) return;
     e.preventDefault();
+    if(cursor===commands.length) draft=$("command").value;
     cursor = Math.min(commands.length,Math.max(0,cursor+(e.key==="ArrowUp"?-1:1)));
-    $("command").value = commands[cursor] || "";
+    $("command").value = commands[cursor] ?? draft;
   };
   $("shell-form").onsubmit = async e => {
     e.preventDefault();
     const c = $("command").value.trim();
-    if (!c || !adapter || saving) return;
+    if (!c || !adapter || saving || $("command").readOnly) return;
     commands = commands.concat(c).slice(-50);
     cursor = commands.length;
     $("command").value = "";
     print("$ "+c);
-    const result = core.runMiniCommand(doc,c);
-    if (result.clear) { $("out").textContent = "";return; }
-    if (result.doc!==doc) {
-      if (dirty()) {print("文件编辑器中有未保存的修改。请先保存或放弃修改。");return;}
-      if (!await persist(result.doc,selected)) {print("写入失败");return;}
-    }
-    print(result.output);
+    $("command").readOnly=true;
+    try {
+      const before=doc;
+      const result=await WBTerminal.run(doc,c,{cwd,history:commands,reports:WB.reports});
+      if (result.clear) { $("out").textContent = "";return; }
+      if (result.doc!==before) {
+        if (dirty() || doc!==before || saving) {print("文件编辑器有变动，请先保存修改。");return;}
+        if (!await persist(result.doc,selected)) {print("写入失败");return;}
+      }
+      cwd=result.cwd;
+      $("cwd").textContent="/workspace"+(cwd?"/"+cwd:"");
+      print(result.output);
+    } catch(err) { print("错误 · "+err.message); }
+    finally { $("command").readOnly=false; }
   };
 
   async function init() {

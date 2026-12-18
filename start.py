@@ -16,7 +16,8 @@ ASSETS = {
     "/bridge-mini.js": "bridge-mini.js",
     "/styles/workbench.css": "styles/workbench.css",
     **{f"/src/{name}.js": f"src/{name}.js" for name in
-       ("boot", "icons", "bridge", "shell", "mini", "http", "tools", "workspace", "service")},
+       ("boot", "icons", "bridge", "shell", "mini", "http", "tools", "analysis", "reports",
+        "audit", "terminal", "workspace", "service")},
 }
 TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
 

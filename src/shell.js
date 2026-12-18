@@ -18,9 +18,9 @@
   const root = $("app");
   root.removeAttribute("style");
   const groups = [
-    ["网络调试",["http","Globe","HTTP 请求"],["ping","Activity","HTTP Ping"],["uri","Link2","协议检查"]],
+    ["网络调试",["http","Globe","HTTP 请求"],["ping","Activity","HTTP Ping"],["ports","Server","端口报告"],["uri","Link2","协议实验室"]],
     ["实用工具",["codec","Braces","文本处理"],["diagnostics","LaptopMinimal","环境自检"]],
-    ["工作空间",["files","Files","文本文件"],["console","SquareTerminal","Mini Shell"]],
+    ["工作空间",["files","Files","文本文件"],["console","SquareTerminal","分析终端"]],
     ["服务",["overview","Server","服务概览"],["lab","FlaskConical","响应模拟"]]
   ];
   const pages = groups.flatMap(g => g.slice(1));

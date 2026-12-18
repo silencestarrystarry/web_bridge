@@ -220,6 +220,72 @@ body { margin:0 }
 #app #shell-form {border-top:1px solid #363849;padding-top:10px;color:#a5b1ff}
 #app #command {background:transparent;border:0;box-shadow:none;color:#fff;padding-left:0}
 #app #shell-form button {background:#313643;border-color:#414755;color:#fff}
+#app .terminal>.row:first-child {font-size:12px;color:#acb4d0;border-bottom:1px solid #363849;padding-bottom:12px}
+#app .terminal strong {color:#91e7c4;letter-spacing:1px}
+#app #cwd {color:#b9baff}
+#app .shell-presets {gap:6px}
+#app .shell-presets button {font-size:12px;height:32px;padding-inline:10px}
+#app :is(#page-ports,#page-uri,#page-console) {gap:16px}
+#app .catalog-layout {display:grid;grid-template-columns:minmax(0,1.55fr) minmax(280px,1fr);gap:22px}
+#app .catalog-layout .stack {min-width:0}
+#app #uris {flex:1;min-height:154px}
+#app .catalog-box {padding:12px 15px;border:1px solid var(--line);border-radius:10px;background:var(--side);gap:7px}
+#app .catalog-box button {height:30px}
+#app #catalog-list {overflow:auto;height:145px}
+#app #catalog-list button {width:100%;justify-content:start;padding:0 6px}
+#app #catalog-list strong {color:var(--accent);font-weight:500}
+#app #catalog-list button span {margin-left:auto}
+#app #catalog-group {max-width:47%}
+#app #catalog-query {padding-inline:8px}
+#app #report-drop {text-align:center;border:1px dashed var(--edge);background:var(--side);padding:clamp(32px,9vh,115px) 16px;border-radius:12px;cursor:pointer}
+#app #report-drop:hover,#app #report-drop.dragging {border-color:var(--accent);background:var(--tint)}
+#app #report-drop svg {color:var(--accent)}
+#app #report-drop h2 {font-size:18px;margin:16px auto 10px}
+#app #report-drop small {display:block;margin-top:18px}
+#app #report-summary {gap:14px}
+#app #report-views {height:40px;border-bottom:1px solid var(--line)}
+#app #report-views button {font-size:13px}
+#app #report-name {overflow-wrap:anywhere}
+#app .audit-metrics {display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:9px;overflow:hidden}
+#app .audit-metrics>div {padding:12px 18px;background:var(--side)}
+#app .audit-metrics strong {display:block;font:600 23px/1.4 var(--mono);color:var(--ink)}
+#app .audit-metrics>div:nth-child(3) strong {color:var(--ok)}
+#app .filters {gap:8px}
+#app .filters input.fill {flex:1 1 172px}
+#app .filters select {padding-inline:8px}
+#app .report-table {max-height:52vh;overscroll-behavior:contain}
+#app .report-table table {min-width:740px}
+#app .report-table thead {position:sticky;top:0;z-index:1}
+#app .report-table :is(td,th) {padding:9px 10px}
+#app .report-table th {padding-block:2px}
+#app .report-table th button {padding:0;height:34px}
+#app .report-table tbody tr:hover {background:var(--side)}
+#app .report-table .no-data {text-align:center;padding:26px}
+#app .report-table :is(.good,.bad) {font-weight:600}
+#app #uri-grid th:first-child {width:8%}
+#app #uri-grid th:nth-child(5) {width:10%}
+#app #uri-grid th:last-child {width:27%}
+#app #port-grid th:nth-child(2),#app #port-grid th:nth-child(3) {width:8%}
+#app #port-grid th:nth-child(4),#app #port-grid th:nth-child(6) {width:12%}
+#app #port-grid th:first-child {width:23%}
+#app .grid-foot {margin-top:10px;gap:6px}
+#app .grid-foot button {padding:0 9px;height:31px}
+#app .grid-foot .mono {font-size:12px}
+#app #uri-total {font-size:13px;color:var(--sub)}
+@media(max-width:960px){
+  #app .catalog-layout {grid-template-columns:minmax(0,1fr);gap:15px}
+  #app #catalog-list {height:100px}
+}
+@media(max-width:540px){
+  #app .grid-foot small {flex-basis:100%}
+  #app .import-head .fill {display:none}
+  #app .catalog-layout .row {gap:5px}
+  #app .catalog-layout button {padding-inline:7px}
+  #app .audit-metrics>div {padding:10px}
+  #app .terminal {padding:12px}
+  #app .terminal strong {display:none}
+  #app .catalog-layout h2 {min-width:72px}
+}
 #app .server-top {padding:8px 0}
 #app #service-desc {margin-top:6px}
 #app #details td:first-child {width:30%;color:var(--sub);background:var(--side)}
@@ -858,9 +924,9 @@ window.WBIcons = {
   const root = $("app");
   root.removeAttribute("style");
   const groups = [
-    ["网络调试",["http","Globe","HTTP 请求"],["ping","Activity","HTTP Ping"],["uri","Link2","协议检查"]],
+    ["网络调试",["http","Globe","HTTP 请求"],["ping","Activity","HTTP Ping"],["ports","Server","端口报告"],["uri","Link2","协议实验室"]],
     ["实用工具",["codec","Braces","文本处理"],["diagnostics","LaptopMinimal","环境自检"]],
-    ["工作空间",["files","Files","文本文件"],["console","SquareTerminal","Mini Shell"]],
+    ["工作空间",["files","Files","文本文件"],["console","SquareTerminal","分析终端"]],
     ["服务",["overview","Server","服务概览"],["lab","FlaskConical","响应模拟"]]
   ];
   const pages = groups.flatMap(g => g.slice(1));
@@ -1270,7 +1336,7 @@ window.WBIcons = {
 (function () {
   "use strict";
   const {$, button, page, copy, table, text} = WB;
-  const {request, httpURL, inspectURI} = WBBridge;
+  const {request, httpURL} = WBBridge;
   page("ping",`
     <p>向指定的 HTTP 服务发送一次 GET 请求，测量浏览器收到响应所需的时间。</p>
     <form id="ping-form" class="row">
@@ -1319,29 +1385,6 @@ window.WBIcons = {
       samples = samples.slice(0,15);
       table($("samples"),samples);
     }
-  };
-
-  page("uri",`
-    <p>每行输入一个 URI，批量检查格式和主机字段。只做本地解析，无法判断设备是否安装或已打开对应应用。</p>
-    <textarea id="uris" class="code" spellcheck="false" aria-label="待检查的 URI" rows="7" placeholder="https://example.com/docs&#10;mailto:hello@example.com&#10;ssh://dev@example.com:22"></textarea>
-    <div class="row tool-row"><button id="inspect" class="primary">检查格式</button><button id="uri-example">填入示例</button><span id="uri-total" role="status"></span></div>
-    <div class="box"><table><thead><tr><th>行号</th><th>协议</th><th>主机与端口</th><th>结果</th></tr></thead><tbody id="uri-list"></tbody></table></div>`,
-    button("clear-uris","Trash2","清空","bare"));
-  $("uris").oninput = () => {
-    $("uri-total").textContent = "";
-    table($("uri-list"),[]);
-  };
-  $("uri-example").onclick = () => { $("uris").value = $("uris").placeholder; $("uris").oninput(); };
-  $("clear-uris").onclick = () => { $("uris").value = ""; $("uris").oninput(); };
-  $("inspect").onclick = () => {
-    const entries = $("uris").value.split("\n").map((s,i)=>[s.trim(),i+1]).filter(([v])=>v);
-    if (entries.length>500 || !entries.length) {
-      $("uri-total").textContent = "请填写 1 到 500 行地址。";
-      return;
-    }
-    const lines = entries.map(([s,i])=>[i,...inspectURI(s)]);
-    table($("uri-list"),lines);
-    $("uri-total").textContent = "共 "+lines.length+" 条，格式有效 "+lines.filter(r=>r[3]==="格式有效").length+" 条";
   };
 
   const transforms = {
@@ -1419,12 +1462,865 @@ window.WBIcons = {
 
 </script>
 <script>
+/* Offline report readers. The URI catalogue describes formats, never handlers. */
+(function (g) {
+  "use strict";
+  const catalogue = [];
+  function group(category, format, rows) {
+    for (const row of rows.split("\n").map(x=>x.trim()).filter(Boolean)) {
+      const [scheme,label,example] = row.split(" ");
+      catalogue.push({category,scheme,label,format,example:scheme+":"+example});
+    }
+  }
+  group("网站与文件","host",`
+    http 网页 //example.org/docs
+    https 加密网页 //example.org/docs?q=demo
+    ws WebSocket //example.org/events
+    wss 安全WebSocket //example.org/events
+    ftp 文件传输 //files.example.org/public/
+    ftps 加密文件传输 //files.example.org/
+    sftp SSH文件传输 //files.example.org/docs/
+    tftp 简单文件传输 //files.example.org/sample.txt
+    dav WebDAV //example.org/docs/
+    davs 安全WebDAV //example.org/docs/
+    smb 文件共享 //files.example.org/shared
+    nfs 网络文件系统 //files.example.org/share
+    git 代码仓库 //example.org/project.git
+    svn 版本管理 //example.org/repo/
+    svn+ssh 加密版本管理 //example.org/repo/
+    gopher 文档检索 //example.org/1/
+    gemini Gemini文档 //example.org/guide
+    ipfs 内容寻址 //example.invalid/readme
+    ipns 可变名称 //example.org/docs
+  `);
+  group("远程与目录","host",`
+    ssh 安全外壳 //dev@example.org:22
+    telnet 远程文本会话 //example.org:23
+    rdp 远程桌面 //desktop.example.org
+    vnc 图形会话 //desktop.example.org
+    ldap 目录服务 //directory.example.org/dc=example,dc=org
+    ldaps 加密目录 //directory.example.org/
+    ipp 网络打印 //print.example.org/printer
+    ipps 加密打印 //print.example.org/printer
+    snmp 网络管理 //example.org
+    rsync 文件同步 //files.example.org/docs/
+    s3 对象存储 //example-bucket/docs
+    hdfs 分布式文件 //example.org/docs
+  `);
+  group("邮件与消息","host",`
+    imap 邮件读取 //mail.example.org/inbox
+    imaps 加密邮件读取 //mail.example.org/inbox
+    pop 邮件下载 //mail.example.org
+    smtp 邮件发送 //mail.example.org
+    smtps 加密邮件发送 //mail.example.org
+    irc 群聊 //chat.example.org/project
+    ircs 加密群聊 //chat.example.org/project
+    nntp 网络新闻 //news.example.org/group
+    mqtt 物联网消息 //example.org
+    mqtts 加密物联网消息 //example.org
+    amqp 消息队列 //example.org/
+    amqps 加密消息队列 //example.org/
+    stomp 文本消息 //example.org/
+  `);
+  group("数据服务","host",`
+    postgresql PostgreSQL //db.example.org/demo
+    postgres PostgreSQL别名 //db.example.org/demo
+    mysql MySQL //db.example.org/demo
+    mariadb MariaDB //db.example.org/demo
+    mongodb MongoDB //db.example.org/demo
+    mongodb+srv MongoDB服务记录 //db.example.org/demo
+    redis Redis //db.example.org/0
+    rediss 加密Redis //db.example.org/0
+    couchdb CouchDB //db.example.org/demo
+    influxdb 时序数据库 //db.example.org/demo
+    sqlserver SQLServer //db.example.org/demo
+    neo4j 图数据库 //db.example.org
+    bolt 图数据连接 //db.example.org
+  `);
+  group("媒体与订阅","host",`
+    rtsp 流媒体控制 //media.example.org/stream
+    rtsps 加密流媒体控制 //media.example.org/stream
+    rtmp 实时媒体 //media.example.org/live
+    rtmps 加密实时媒体 //media.example.org/live
+    mms 媒体服务 //media.example.org/demo
+    webcal 日历订阅 //example.org/calendar.ics
+    webcals 加密日历 //example.org/calendar.ics
+    feed 信息订阅 //example.org/feed
+    itpc 播客订阅 //example.org/podcast
+    rtspu 数据报流媒体 //media.example.org/stream
+  `);
+  group("通信与标识","value",`
+    mailto 电子邮件 hello@example.org?subject=Hello
+    tel 电话 +12025550123
+    sms 短信 +12025550123
+    smsto 短信草稿 +12025550123
+    fax 传真 +12025550123
+    sip 会话发起 user@example.org
+    sips 安全会话 user@example.org
+    xmpp 即时通信 user@example.org
+    im 即时消息 user@example.org
+    pres 在线状态 user@example.org
+    news 新闻组 example.announcements
+    mid 邮件标识 message@example.org
+    cid 内容标识 logo@example.org
+    geo 经纬坐标 31.23,121.47
+    urn 统一资源名 isbn:9780306406157
+    doi 数字对象 10.1000/182
+    uuid 唯一标识 123e4567-e89b-12d3-a456-426614174000
+    did 分布式标识 example:123
+    acct 账号标识 hello@example.org
+    dns 域名标识 example.org
+    magnet 内容链接 ?xt=urn:btih:0000000000000000000000000000000000000000
+  `);
+  group("桌面与应用","app",`
+    ms-settings Windows设置 display
+    ms-calculator Windows计算器 -
+    calculator 计算器 -
+    ms-clock Windows时钟 -
+    ms-photos Windows照片 -
+    ms-windows-store 应用商店 //home
+    ms-screenclip 屏幕截图 -
+    ms-todo 任务清单 -
+    ms-drive-to 地图导航 ?destination.name=Example
+    bingmaps 地图 ?where=Shanghai
+    outlook 邮件客户端 calendar
+    onenote 笔记 -
+    msteams 团队协作 //teams.microsoft.com/
+    zoommtg 视频会议 //example.org
+    slack 工作区 //open
+    skype 网络通话 echo123?chat
+    tg 消息客户端 //resolve?domain=example
+    whatsapp 消息草稿 //send?text=Hello
+    weixin 微信 //dl/
+    spotify 音乐 search:Example
+    vscode 编辑器 //file/example.txt
+    obsidian 知识库 //open?vault=Example
+    notion 协作文档 //example.org/notes
+    thunderbird 邮件阅读器 -
+  `);
+  for (const item of catalogue) if(item.example.endsWith(":-")) item.example=item.scheme+":";
+  const definitions = new Map(catalogue.map(item=>[item.scheme,item]));
+  const denied = new Set("javascript vbscript data blob file intent shell ms-msdt ms-officecmd ms-appinstaller search-ms res mhtml ms-launchremotedesktop ms-rdx-document ms-mmsys".split(" "));
+  function inspect(raw, line=1) {
+    const value=raw.trim();
+    const scheme=(/^([a-z][a-z\d+.-]*):/i.exec(value)?.[1] || "").toLowerCase();
+    const item=definitions.get(scheme);
+    const row={line,scheme:scheme.slice(0,64),category:item?.category || "",host:"",status:"",note:""};
+    const done=(status,note)=>Object.assign(row,{status,note});
+    const fail=reason=>done("错误",reason);
+    if(value.length>4096) return fail("单行超过 4096 字符");
+    if(!scheme) return fail("缺少协议前缀或冒号");
+    if(denied.has(scheme)) return done("受限","不处理该类链接");
+    if(/[\s\\\x00-\x1f\x7f]/.test(value)) return fail("含空白、反斜杠或控制字符");
+    if(/%(?![a-f\d]{2})|%0[ad]|%00/i.test(value)) return fail("百分号编码异常或含控制字符");
+    const part=value.slice(scheme.length+1);
+    if(!part && item?.format!=="app") return fail("缺少协议内容");
+    if(item?.format==="host" && !part.startsWith("//")) return fail("主机型协议需要 //");
+    if(part.startsWith("//")) {
+      const authority=part.slice(2).split(/[/?#]/,1)[0];
+      if(!authority || authority.endsWith(":")) return fail("缺少主机或端口");
+      if(authority.includes("@") && authority.slice(0,authority.lastIndexOf("@")).includes(":"))
+        return fail("地址含密码，请移除");
+      try {
+        const u=new URL("https://"+authority+"/");
+        if(!u.hostname || u.port==="0") return fail("主机或端口无效");
+        const explicit=authority.match(/:(\d+)$/);
+        row.host=u.hostname + (explicit ? ":"+Number(explicit[1]) : "");
+      } catch {return fail("主机、IPv6 括号或端口无效");}
+    }
+    if(!item) return done("未知","自定义协议，未收录规则");
+    const id=part.split(/[?;]/)[0];
+    if(["mailto","acct","im","pres","xmpp","cid","mid"].includes(scheme) && !/^[^@:/]+@[^@:/]+$/.test(id)) return fail("需要 user@domain");
+    if(["tel","sms","smsto","fax"].includes(scheme) && !/^\+?[\d().-]*\d[\d().-]*$/.test(id)) return fail("号码格式无效");
+    if(scheme==="geo") {
+      const coords=id.split(",");
+      if(coords.length<2||coords.length>3||coords.some(n=>!/^[-+]?\d+(\.\d+)?$/.test(n))||
+         Math.abs(Number(coords[0]))>90||Math.abs(Number(coords[1]))>180) return fail("经纬度无效");
+    }
+    if(["urn","did"].includes(scheme) && !/^[a-z\d-]+:.+$/i.test(part)) return fail("缺少命名空间或标识");
+    if(scheme==="uuid" && !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id)) return fail("UUID 格式无效");
+    if(scheme==="doi" && !/^10\.\d{4,9}\/.+/.test(part)) return fail("DOI 格式无效");
+    if(scheme==="magnet" && !new URLSearchParams(part).has("xt")) return fail("缺少 xt 参数");
+    if(scheme==="mongodb+srv" && row.host.includes(":")) return fail("SRV 地址不能指定端口");
+    if(scheme==="ms-settings" && !/^[a-z\d-]*$/i.test(id)) return fail("设置页标识无效");
+    try { new URL(value); } catch {return fail("浏览器无法解析");}
+    return done("通过",item.label+" · "+(item.format==="app"?"应用前缀":item.format==="host"?"主机格式":"内容格式"));
+  }
+  function batch(input) {
+    if(input.length>2097152) throw Error("输入超过 2 MiB");
+    const rows=[];
+    input.split(/\r?\n/).forEach((raw,i)=>{
+      if(!raw.trim() || raw.trimStart().startsWith("#")) return;
+      if(rows.length>=5000) throw Error("一次最多 5000 条");
+      rows.push(inspect(raw,i+1));
+    });
+    return rows;
+  }
+  function build(scheme,content,params) {
+    const item=definitions.get(scheme);
+    if(!item) throw Error("请选择协议");
+    let body=content.trim().replaceAll(" ","%20");
+    if(item.format==="host" && !body.startsWith("//")) body="//"+body;
+    const query=new URLSearchParams();
+    for(const pair of params.split("\n").filter(p=>p.trim())) {
+      const i=pair.indexOf("=");
+      if(i<1 || !pair.slice(0,i).trim()) throw Error("参数应写成 键=值");
+      query.append(pair.slice(0,i).trim(),pair.slice(i+1));
+    }
+    const hash=body.indexOf("#");
+    const suffix=hash<0?"":body.slice(hash);
+    if(hash>=0) body=body.slice(0,hash);
+    return scheme+":"+body+(query.toString()?(body.includes("?")?"&":"?")+query.toString().replaceAll("+","%20"):"")+suffix;
+  }
+  function csv(rows) {
+    return rows.map(row=>row.map(v=>{
+      const raw=String(v??"");
+      const value=/^\s*[=+\-@]|^[\t\r\n]/.test(raw)?"'"+raw:raw;
+      return '"'+value.replaceAll('"','""')+'"';
+    }).join(",")).join("\r\n");
+  }
+  g.WBAnalysis={catalogue,inspect,batch,build,csv};
+})(globalThis);
+
+</script>
+<script>
+/* Read existing Nmap XML locally. No remote lookups, scripts or stylesheet loading. */
+(function (g) {
+  "use strict";
+  const attr=(el,key)=> (el?.getAttribute(key)||"").replace(/[\x00-\x1f]/g," ").slice(0,256);
+  const states=["open","closed","filtered","unfiltered","open|filtered","closed|filtered","unknown"];
+  function readReport(xml) {
+    if(xml.length>16*1024*1024) throw Error("单个报告上限 16 MiB");
+    xml=xml.replace(/<\?xml-stylesheet\b[\s\S]*?\?>/gi,"")
+      .replace(/<!DOCTYPE\s+nmaprun(?:\s+SYSTEM\s+["']nmap\.dtd["'])?\s*>/i,"");
+    if(/<!DOCTYPE|<!ENTITY|<\?(?!xml\s)/i.test(xml)) throw Error("不接受外部声明或 XML 实体");
+    const root=new DOMParser().parseFromString(xml,"application/xml").documentElement;
+    if(root.nodeName!=="nmaprun" || root.querySelector("parsererror")) throw Error("需要完整的 Nmap XML，根节点为 nmaprun");
+    const hosts=new Map(),rows=[],seen=new Set();
+    let omitted=0,invalid=0;
+    for(const host of root.querySelectorAll(":scope > host")) {
+      const ip=attr(host.querySelector(':scope > address[addrtype="ipv4"]') ||
+        host.querySelector(':scope > address[addrtype="ipv6"]') || host.querySelector(":scope > address"),"addr");
+      const name=attr(host.querySelector(":scope > hostnames > hostname"),"name");
+      const address=ip||name;
+      if(!address) {invalid++;continue;}
+      const status=attr(host.querySelector(":scope > status"),"state")||"unknown";
+      hosts.set(address,{address,name,status});
+      for(const e of host.querySelectorAll(":scope > ports > extraports")) {
+        const n=Number(attr(e,"count"));
+        if(Number.isSafeInteger(n)&&n>0) omitted+=n;
+      }
+      for(const port of host.querySelectorAll(":scope > ports > port")) {
+        if(rows.length>=50000) throw Error("报告超过 50000 条端口明细，请分开导入");
+        const transport=attr(port,"protocol").toLowerCase();
+        const id=attr(port,"portid");
+        if(!/^\d{1,5}$/.test(id)||Number(id)>65535||!["tcp","udp","sctp","ip"].includes(transport)) {invalid++;continue;}
+        const key=JSON.stringify([address.toLowerCase(),transport,Number(id)]);
+        if(seen.has(key)) throw Error("报告中同一地址和端口出现多次，请分开导入");
+        seen.add(key);
+        const st=port.querySelector(":scope > state"),svc=port.querySelector(":scope > service");
+        const state=attr(st,"state");
+        const service=[attr(svc,"tunnel"),attr(svc,"name")].filter(Boolean).join("/");
+        rows.push({key,address,name,transport,port:Number(id),state:states.includes(state)?state:"unknown",
+          service,version:[attr(svc,"product"),attr(svc,"version"),attr(svc,"extrainfo")].filter(Boolean).join(" "),
+          reason:attr(st,"reason")});
+      }
+    }
+    if(!hosts.size && !root.querySelector(":scope > runstats")) throw Error("没有可识别的主机记录");
+    return {hosts:[...hosts.values()],rows,omitted,invalid,date:attr(root,"startstr")};
+  }
+  function compare(now,previous) {
+    const old=new Map((previous?.rows||[]).map(r=>[r.key,r]));
+    const result=now.rows.map(row=>{
+      const before=old.get(row.key);
+      old.delete(row.key);
+      const change=!previous?"":!before?"仅本次":before.state!==row.state?"状态变化":
+        (before.service!==row.service||before.version!==row.version)?"服务变化":"相同";
+      return {...row,change,prior:before?.state||"",priorService:[before?.service,before?.version].filter(Boolean).join(" ")};
+    });
+    for(const before of old.values()) result.push({...before,change:"仅基线",prior:before.state,
+      priorService:[before.service,before.version].filter(Boolean).join(" "),state:"未记录",reason:"",service:"",version:""});
+    return result;
+  }
+  function summarize(report) {
+    const hosts=new Map(report.hosts.map(h=>[h.address,{...h,total:0,open:0,services:new Set()}]));
+    const services=new Map();
+    for(const r of report.rows) {
+      const host=hosts.get(r.address);
+      host.total++;
+      if(r.state!=="open") continue;
+      host.open++;
+      if(r.service) host.services.add(r.service);
+      const key=r.service||"（未标识）";
+      if(!services.has(key)) services.set(key,{service:key,total:0,addresses:new Set(),ports:new Set(),versions:new Set()});
+      const entry=services.get(key);
+      entry.total++;
+      entry.addresses.add(r.address);
+      entry.ports.add(r.port+"/"+r.transport);
+      if(r.version) entry.versions.add(r.version);
+    }
+    const join=set=>[...set].sort().join(", ");
+    return {
+      hosts:[...hosts.values()].map(h=>({...h,services:join(h.services)})),
+      services:[...services.values()].map(s=>({service:s.service,total:s.total,hosts:s.addresses.size,
+        ports:join(s.ports),versions:join(s.versions)})).sort((a,b)=>b.total-a.total)
+    };
+  }
+  function select(rows,{query="",transport="",state="",change="",ports=""}={}) {
+    const ranges=ports.trim()?ports.trim().split(/[,，\s]+/).map(part=>{
+      const pair=part.match(/^(\d{1,5})(?:-(\d{1,5}))?$/);
+      if(!pair || +pair[1]>+(pair[2]||pair[1]) || +(pair[2]||pair[1])>65535) throw Error("端口范围无效，例如 53,80,443,8000-8080");
+      return [+pair[1],+(pair[2]||pair[1])];
+    }):[];
+    if(ranges.length>100) throw Error("最多 100 段端口");
+    const term=query.trim().toLowerCase();
+    return rows.filter(r=>(!term||[r.address,r.name,r.service,r.version,r.priorService].join(" ").toLowerCase().includes(term)) &&
+      (!transport||transport===r.transport) && (!state||state===r.state) && (!change||change===r.change) &&
+      (!ranges.length||ranges.some(([lo,hi])=>r.port>=lo&&r.port<=hi)));
+  }
+  function example(baseline=false) {
+    const data=[
+      ["192.0.2.10","portal.example",[[443,"tcp","open","https","Web",baseline?"1.0":"1.1"],[80,"tcp",baseline?"open":"closed","http"],[8080,"tcp","filtered","http-alt"]]],
+      ["192.0.2.20","mail.example",[[993,"tcp","open","imaps"],[587,"tcp","open","submission"],[25,"tcp","filtered","smtp"]]],
+      ["2001:db8::12","dns.example",[[53,"udp","open","domain"],[53,"tcp","open","domain"],[853,"tcp",baseline?"filtered":"open","dns-over-tls"]]],
+      baseline?["198.51.100.7","old.example",[[443,"tcp","open","https"]]]:
+        ["198.51.100.8","calendar.example",[[443,"tcp","open","https"],[123,"udp","open|filtered","ntp"]]]
+    ];
+    return '<nmaprun>'+data.map(([addr,name,ports])=>
+      '<host><status state="up"/><address addrtype="'+(addr.includes(":")?"ipv6":"ipv4")+'" addr="'+addr+'"/><hostnames><hostname name="'+name+'"/></hostnames><ports>'+
+      ports.map(([id,p,state,s,product="",version=""])=>'<port protocol="'+p+'" portid="'+id+'"><state state="'+state+'"/><service name="'+s+'" product="'+product+'" version="'+version+'"/></port>').join("")+
+      '</ports></host>').join("")+'</nmaprun>';
+  }
+  g.WBReports={readReport,compare,select,states,example,summarize};
+})(globalThis);
+
+</script>
+<script>
+(function () {
+  "use strict";
+  const {page,$,text,table,button,modal,close,toast}=WB;
+  const {batch,build,catalogue,csv}=WBAnalysis;
+  const {readReport,compare,select,states,example,summarize}=WBReports;
+  const options=values=>values.map(v=>"<option>"+v+"</option>").join("");
+  const unique=items=>[...new Set(items)];
+  function download(name,content,mime) {
+    const a=document.createElement("a");
+    a.href=URL.createObjectURL(new Blob([content],{type:mime}));
+    a.download=name;
+    a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+  }
+  function grid(id,headers,values,numeric) {
+    const root=$(id+"-grid");
+    root.innerHTML=`<div class="box report-table"><table><thead><tr></tr></thead><tbody id="${id}-list"></tbody></table>
+      <p class="no-data"></p></div>
+      <div class="row wrap grid-foot"><small class="fill" role="status"></small>
+        <button data-op="back" aria-label="上一页">‹</button><span class="counter mono"></span><button data-op="next" aria-label="下一页">›</button>
+        <button data-op="csv">导出 CSV</button><button data-op="json">JSON</button></div>`;
+    const btn=name=>root.querySelector('[data-op="'+name+'"]');
+    const buttons=headers.map((h,i)=>{
+      const th=document.createElement("th"),b=text("button",h,"bare");
+      th.append(b);root.querySelector("thead tr").append(th);
+      b.onclick=()=>{dir=col===i?-dir:1;col=i;refresh(data,empty);};
+      return b;
+    });
+    let data=[],sorted=[],offset=0,col=-1,dir=1,empty="";
+    const collator=new Intl.Collator("zh-CN",{numeric:true});
+    function refresh(rows,message="没有匹配的结果") {
+      data=rows;empty=message;offset=0;
+      sorted=col<0?rows:rows.map(r=>[r,values(r)[col]]).sort((a,b)=>dir*(numeric.includes(col)?a[1]-b[1]:collator.compare(a[1],b[1]))).map(r=>r[0]);
+      buttons.forEach((b,i)=>{b.textContent=headers[i]+(i===col?(dir===1?" ↑":" ↓"):"");});
+      render();
+    }
+    function render() {
+      const tbody=$(id+"-list");
+      table(tbody,sorted.slice(offset,offset+50).map(values));
+      for(const r of tbody.rows) {
+        if(id!=="uri" && id!=="port") continue;
+        const cell=r.cells[id==="uri"?4:3];
+        if(["通过","open"].includes(cell.textContent)) cell.className="good";
+        if(["错误","受限","closed"].includes(cell.textContent)) cell.className="bad";
+      }
+      root.querySelector("p").hidden=!!sorted.length;
+      root.querySelector("p").textContent=empty;
+      root.querySelector("small").textContent="筛选结果 "+sorted.length+" 条";
+      root.querySelector(".counter").textContent=(sorted.length?offset/50+1:0)+" / "+Math.ceil(sorted.length/50);
+      btn("back").disabled=!offset;
+      btn("next").disabled=offset+50>=sorted.length;
+      btn("csv").disabled=btn("json").disabled=!sorted.length;
+      root.querySelector(".report-table").scrollTop=0;
+    }
+    btn("back").onclick=()=>{offset-=50;render();};
+    btn("next").onclick=()=>{offset+=50;render();};
+    btn("csv").onclick=()=>download(id+".csv","\ufeff"+csv([headers,...sorted.map(values)]),"text/csv;charset=utf-8");
+    btn("json").onclick=()=>download(id+".json",JSON.stringify(sorted,(k,v)=>k==="key"?undefined:v,2),"application/json");
+    return {refresh,rows:()=>sorted};
+  }
+  const input=(id,label,placeholder)=>`<input type="search" class="fill" aria-label="${label}" placeholder="${placeholder}" id="${id}">`;
+  const chooser=(id,label,values)=>`<select aria-label="${label}" id="${id}"><option value="">${label}</option>${options(values)}</select>`;
+  page("ports",`
+    <div class="row wrap import-head">
+      <button class="primary" id="report-open">导入 Nmap XML</button>
+      <button id="baseline-open" disabled>对比基线</button><button class="bare" id="remove-base" hidden>移除基线</button>
+      <input hidden id="report-file" type="file" accept=".xml,text/xml,application/xml">
+      <input hidden id="baseline-file" type="file" accept=".xml,text/xml,application/xml">
+      <span class="fill"></span><button id="demo-report">载入对比示例</button>
+    </div>
+    <div id="report-drop" tabindex="0" role="button" aria-label="选择 Nmap XML 报告">
+      ${WB.icon("Files",32)}<h2>拖入已有的 Nmap XML 报告</h2>
+      <p>按主机、服务和端口查看记录。导入第二份报告，比较状态与版本变化。</p>
+      <small>本地解析 · 每份 16 MiB 以内 · 不发起扫描</small>
+    </div>
+    <p id="report-error" role="alert" class="bad" hidden></p>
+    <div class="stack" id="report-summary" hidden>
+      <div class="row wrap"><strong id="report-name" class="fill"></strong><small id="base-name"></small></div>
+      <div class="audit-metrics" id="port-stats"></div>
+      <p id="report-info"></p>
+      <div id="report-views" class="tabs">
+        <button id="view-port">端口明细</button><button id="view-host">主机汇总</button><button id="view-service">开放服务</button>
+      </div>
+      <div id="port-filters" class="row wrap filters">
+        ${input("report-query","搜索报告","地址、主机名、服务或版本")}
+        ${input("report-ports","端口范围","端口 53,443,8000-8080")}
+        ${chooser("report-protocol","传输协议",["tcp","udp","sctp","ip"])}
+        ${chooser("report-state","端口状态",[...states,"未记录"])}
+        ${chooser("report-change","全部变化",["仅本次","仅基线","状态变化","服务变化","相同"])}
+        <button id="reset-report" class="bare">重置</button>
+      </div>
+      <div id="port-grid"></div>
+      <div class="row wrap filters" id="summary-filters" hidden>
+        ${input("summary-query","搜索当前汇总","搜索汇总中的任意字段")}
+        <small>按本次报告汇总，开放数只计 open</small>
+      </div>
+      <div id="host-grid" hidden></div><div id="service-grid" hidden></div>
+    </div>`,button("clear-report","Trash2","清空","bare"));
+  const portGrid=grid("port",["地址 / 主机","传输","端口","状态","服务 / 版本","对比","基线状态 / 服务"],
+    r=>[[r.address,r.name].filter(Boolean).join(" · "),r.transport,r.port,r.state,[r.service,r.version].filter(Boolean).join(" ")||"—",
+        r.change||"—",[r.prior,r.priorService].filter(Boolean).join(" ")||"—"],[2]);
+  const hostGrid=grid("host",["地址","主机名","主机状态","明细数","开放数","已标识开放服务"],
+    r=>[r.address,r.name||"—",r.status,r.total,r.open,r.services||"—"],[3,4]);
+  const serviceGrid=grid("service",["服务","主机数","记录数","端口 / 传输","版本"],
+    r=>[r.service,r.hosts,r.total,r.ports,r.versions||"—"],[1,2]);
+  let current=null,baseline=null,merged=[],generation=0,summary={hosts:[],services:[]};
+  function filterSummary() {
+    const q=$("summary-query").value.trim().toLowerCase();
+    const matches=r=>!q || Object.values(r).join(" ").toLowerCase().includes(q);
+    hostGrid.refresh(summary.hosts.filter(matches));
+    serviceGrid.refresh(summary.services.filter(matches));
+  }
+  function selectView(view) {
+    for(const v of ["port","host","service"]) {
+      $("view-"+v).setAttribute("aria-current",String(view===v));
+      $(v+"-grid").hidden=view!==v;
+    }
+    $("port-filters").hidden=view!=="port";
+    $("summary-filters").hidden=view==="port";
+    $("summary-query").value="";
+    filterSummary();
+  }
+  for(const v of ["port","host","service"]) $("view-"+v).onclick=()=>selectView(v);
+  $("summary-query").oninput=filterSummary;
+  const keys=["query","ports","protocol","state","change"];
+  function message(error="") { $("report-error").hidden=!error;$("report-error").textContent=error; }
+  function filterReport() {
+    message();
+    try {
+      const [query,ports,transport,state,change]=keys.map(k=>$("report-"+k).value);
+      portGrid.refresh(select(merged,{query,ports,transport,state,change}));
+    } catch(err) {message(err.message);portGrid.refresh([],"请修正筛选条件");}
+  }
+  function resetReport() {
+    for(const key of keys) $("report-"+key).value="";
+    filterReport();
+  }
+  function redraw() {
+    $("report-drop").hidden=!!current;
+    $("report-summary").hidden=$("baseline-open").disabled=!current;
+    $("remove-base").hidden=$("report-change").hidden=!baseline;
+    merged=current?compare(current,baseline):[];
+    summary=current?summarize(current):{hosts:[],services:[]};
+    selectView("port");
+    resetReport();
+    $("report-name").textContent=current?.source||"";
+    $("base-name").textContent=baseline?"基线 · "+baseline.source:"";
+    if(!current) return;
+    const stats=[["主机",current.hosts.length],["端口记录",current.rows.length],
+      ["明确开放",current.rows.filter(r=>r.state==="open").length],["服务类型",unique(current.rows.map(r=>r.service).filter(Boolean)).length]];
+    if(baseline) stats.push(["状态或服务变化",merged.filter(r=>r.change.endsWith("变化")).length]);
+    const box=$("port-stats"); box.replaceChildren();
+    for(const [label,count] of stats) {
+      const node=document.createElement("div");
+      node.append(text("small",label),text("strong",count));box.append(node);
+    }
+    $("report-info").textContent=[current.date,"仅当前页保留",current.omitted?"另有 "+current.omitted+" 个端口只提供汇总数据":"",
+      current.invalid?"跳过 "+current.invalid+" 条无效记录":"",
+      baseline?"按地址、传输协议与端口匹配。仅基线表示本次未列出，不能据此判断已关闭。":""].filter(Boolean).join(" · ");
+  }
+  async function loadFile(file,base) {
+    if(!file) return;
+    const ticket=++generation;
+    try {
+      if(file.size>16*1024*1024) throw Error("单个报告上限 16 MiB");
+      const xml=await file.text();
+      if(ticket!==generation) return;
+      const report={...readReport(xml),source:file.name};
+      if(base) baseline=report;
+      else {current=report;baseline=null;}
+      redraw();
+    } catch(err) {if(ticket===generation) message(err.message+"。原有报告保持不变。");}
+  }
+  for(const id of ["report","baseline"]) {
+    const picker=$(id+"-file");
+    $(id+"-open").onclick=()=>picker.click();
+    picker.onchange=()=>{loadFile(picker.files[0],id==="baseline");picker.value="";};
+  }
+  const drop=$("report-drop");
+  drop.onclick=()=>$("report-open").click();
+  drop.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();drop.click();}};
+  drop.ondragover=e=>{e.preventDefault();drop.classList.add("dragging");};
+  drop.ondragleave=()=>drop.classList.remove("dragging");
+  drop.ondrop=e=>{e.preventDefault();drop.ondragleave();loadFile(e.dataTransfer.files[0],false);};
+  $("demo-report").onclick=()=>{
+    generation++;
+    current={...readReport(example()),source:"演示数据 · 当前报告"};
+    baseline={...readReport(example(true)),source:"演示数据 · 上期报告"};
+    redraw();
+  };
+  $("remove-base").onclick=()=>{generation++;baseline=null;redraw();};
+  $("clear-report").onclick=()=>{generation++;current=baseline=null;redraw();};
+  $("reset-report").onclick=resetReport;
+  for(const k of keys) $("report-"+k).oninput=filterReport;
+  redraw();
+
+  page("uri",`
+    <div class="catalog-layout">
+      <div class="stack">
+        <div class="row wrap"><h2 class="fill">批量检查</h2><button id="uri-example" class="bare">填入示例</button>
+          <button id="uri-import">导入文本</button><button id="assemble">组装 URI</button>
+          <input hidden type="file" id="uri-file" accept=".txt,.list,text/plain"></div>
+        <textarea id="uris" class="code" spellcheck="false" aria-label="待检查的 URI" rows="7"
+           placeholder="https://example.com/docs&#10;mailto:hello@example.com&#10;ssh://dev@example.com:22"></textarea>
+        <div class="row wrap"><button class="primary" id="inspect">立即检查</button>
+          <label class="row"><input type="checkbox" id="uri-auto" checked>自动检查</label>
+          <small>每行一个，# 开头为注释，最多 5000 条</small>
+        </div>
+      </div>
+      <div class="stack catalog-box">
+        <div class="row wrap"><h2 class="fill" id="catalog-count"></h2><button class="bare" id="check-all">检查整库</button></div>
+        <div class="row">${input("catalog-query","搜索模板","搜索协议或名称")}${chooser("catalog-group","全部类别",unique(catalogue.map(r=>r.category)))}</div>
+        <div id="catalog-list"></div>
+        <button id="add-matches">添加所选分组</button>
+      </div>
+    </div>
+    <p>在浏览器内检查格式和字段，不打开链接、不探测应用安装情况。导出省略原文、用户信息与查询参数。</p>
+    <div class="row wrap filters">${chooser("uri-status","全部结果",["通过","错误","未知","受限"])}
+      ${input("uri-query","搜索检查结果","筛选协议、主机或错误原因")}
+      <span id="uri-total" role="status"></span>
+    </div>
+    <div id="uri-grid"></div>`,button("clear-uris","Trash2","清空","bare"));
+  const uriGrid=grid("uri",["行号","协议","分类","主机与端口","结果","检查信息"],
+    r=>[r.line,r.scheme||"—",r.category||"—",r.host||"—",r.status,r.note],[0]);
+  let all=[],matched=[],timer,revision=0;
+  function filterURI() {
+    const q=$("uri-query").value.toLowerCase(),state=$("uri-status").value;
+    uriGrid.refresh(all.filter(r=>(!state||state===r.status)&&[r.scheme,r.host,r.note,r.category].join(" ").toLowerCase().includes(q)),
+      all.length?"没有匹配的结果":"输入 URI 或从协议库添加模板");
+  }
+  function check() {
+    clearTimeout(timer);
+    all=[];
+    try {
+      all=batch($("uris").value);
+      const ok=all.filter(r=>r.status==="通过").length;
+      $("uri-total").textContent=all.length?"共 "+all.length+" 条 · 通过 "+ok+" · 需复核 "+(all.length-ok):"";
+    } catch(err) { $("uri-total").textContent=err.message; }
+    filterURI();
+  }
+  $("uris").oninput=()=>{
+    revision++;clearTimeout(timer);all=[];filterURI();
+    $("uri-total").textContent="待检查";
+    if($("uri-auto").checked) timer=setTimeout(check,220);
+  };
+  $("uri-auto").onchange=()=>{clearTimeout(timer);if($("uri-auto").checked) check();};
+  $("inspect").onclick=check;
+  $("uri-status").onchange=$("uri-query").oninput=filterURI;
+  function fill(value) {
+    revision++;
+    $("uris").value=value;
+    $("uri-query").value=$("uri-status").value="";
+    check();
+  }
+  function append(lines) {
+    const existing=$("uris").value.trim();
+    fill([existing,...lines].filter(Boolean).join("\n"));
+    $("uris").scrollTop=$("uris").scrollHeight;
+  }
+  $("clear-uris").onclick=()=>fill("");
+  $("uri-example").onclick=()=>fill($("uris").placeholder);
+  $("check-all").onclick=()=>{
+    const run=()=>fill(catalogue.map(x=>x.example).join("\n"));
+    if(!$("uris").value.trim()) return run();
+    modal("检查整库",'<p>将用全部内置示例替换当前输入。</p><button class="primary" id="replace-batch">替换并检查</button>');
+    $("replace-batch").onclick=()=>{close();run();};
+  };
+  $("uri-import").onclick=()=>$("uri-file").click();
+  $("uri-file").onchange=async e=>{
+    const file=e.target.files[0],ticket=++revision;
+    e.target.value="";
+    if(!file) return;
+    if(file.size>2097152) return toast("文本上限 2 MiB");
+    try {const value=await file.text();if(ticket===revision) append([value]);}
+    catch {toast("无法读取文本文件");}
+  };
+  function drawCatalogue() {
+    const q=$("catalog-query").value.trim().toLowerCase(),cat=$("catalog-group").value;
+    matched=catalogue.filter(r=>(!cat||r.category===cat)&&(r.scheme+" "+r.label).toLowerCase().includes(q));
+    $("catalog-count").textContent="协议库 · "+matched.length;
+    $("add-matches").textContent="添加筛选中的 "+matched.length+" 个示例";
+    $("add-matches").disabled=!matched.length;
+    const root=$("catalog-list");root.replaceChildren();
+    for(const item of matched) {
+      const b=text("button","","bare");
+      b.append(text("strong",item.scheme,"mono"),text("small",item.label),text("span","+"));
+      b.title=item.example;
+      b.onclick=()=>append([item.example]);
+      root.append(b);
+    }
+    if(!matched.length) root.append(text("p","未找到模板"));
+  }
+  $("catalog-query").oninput=$("catalog-group").onchange=drawCatalogue;
+  $("add-matches").onclick=()=>append(matched.map(x=>x.example));
+  $("assemble").onclick=()=>{
+    modal("组装 URI",`<div class="stack">
+      <select id="builder-kind" aria-label="协议">${options(catalogue.map(x=>x.scheme))}</select>
+      <input id="builder-part" placeholder="主机和路径，或协议内容" aria-label="地址内容">
+      <textarea id="builder-params" rows="3" class="code" placeholder="查询参数，每行 键=值" aria-label="查询参数"></textarea>
+      <pre id="builder-output" class="code"></pre><p id="builder-state" role="status"></p>
+      <button id="builder-add" class="primary">加入检查列表</button></div>`);
+    const kind=$("builder-kind"),part=$("builder-part"),params=$("builder-params");
+    function update() {
+      let value="",note="";
+      try {value=build(kind.value,part.value,params.value);const r=WBAnalysis.inspect(value);note=r.status+" · "+r.note;}
+      catch(err) {note=err.message;}
+      $("builder-state").textContent=note;
+      $("builder-output").textContent=value;
+      $("builder-add").disabled=!value;
+    }
+    kind.onchange=()=>{part.value=catalogue[kind.selectedIndex].example.slice(kind.value.length+1);params.value="";update();};
+    part.oninput=params.oninput=update;
+    kind.value=matched[0]?.scheme||"https";kind.onchange();
+    $("builder-add").onclick=()=>{append([$("builder-output").textContent]);close();};
+  };
+  drawCatalogue();check();
+  WB.reports={
+    ports:()=>portGrid.rows().map(r=>[r.address,r.transport,r.port,r.state,r.service,r.version,r.change,r.prior,r.priorService]),
+    uris:()=>uriGrid.rows().map(r=>[r.line,r.scheme,r.status,r.host,r.note]),
+    hosts:()=>current?.hosts.map(r=>[r.address,r.name,r.status])||[]
+  };
+})();
+
+</script>
+<script>
+/* Command pipelines over in-memory reports and the browser workspace only. */
+(function (g) {
+  "use strict";
+  const groups=[
+    ["报告","ports hosts uris schemes check","ports | cut 5 | freq"],
+    ["文本","echo grep cut head tail sort uniq freq wc","schemes | grep 邮件 | head 5"],
+    ["转换","json base64 sha256 urlencode urldecode","echo 'Hello World' | sha256"],
+    ["文件","pwd cd ls find stat cat touch write append cp mv rm","ls | sort"],
+    ["会话","help info whoami date history clear","history | tail 10"]
+  ];
+  const commands=groups.flatMap(r=>r[1].split(" "));
+  const help=groups.map(([label,list])=>label+"  "+list).join("\n")+
+    "\n\nports    地址 · 传输 · 端口 · 状态 · 服务 · 版本 · 对比 · 原状态 · 原服务"+
+    "\nhosts    地址 · 主机名 · 报告中的主机状态"+
+    "\nuris     行号 · 协议 · 结果 · 主机 · 检查信息"+
+    "\nschemes  协议 · 分类 · 名称 · 示例   |   cat uris.txt | check"+
+    "\n\n报告列用制表符分隔。cut 1,3 取列，grep -i 关键字 忽略大小写，grep -v 关键字 排除。"+
+    "\nsort -r 倒序，uniq 去重，freq 计数，head 10 / tail 10 取行，wc -l 统计行数。"+
+    "\ncat 文件 | json / base64 [-d] / sha256 / urlencode / urldecode"+
+    "\nwrite 文件 文本，append 文件 文本，cp 源 目标，mv 源 目标，rm 文件。"+
+    "\n> 新建文件，>> 追加。含空格或管道符的参数请用引号。Tab 补全，Ctrl+L 清屏。";
+  function parse(input) {
+    if(input.length>16384) throw Error("命令过长");
+    const stages=[[]];
+    let token="",started=false,quote="",redirect="",file="";
+    function push() {
+      if(!started) return;
+      if(redirect) {
+        if(file || !token) throw Error("只允许一个输出文件");
+        file=token;
+      } else stages.at(-1).push(token);
+      token="";started=false;
+    }
+    for(let i=0;i<input.length;i++) {
+      const c=input[i];
+      if(quote) {
+        if(c===quote) quote="";
+        else if(c==="\\" && input[i+1]===quote) token+=input[++i];
+        else token+=c;
+      } else if(c==='"'||c==="'") {quote=c;started=true;}
+      else if(/\s/.test(c)) push();
+      else if(c==="|"||c===">") {
+        push();
+        if(!stages.at(-1).length || redirect) throw Error("管道或重定向位置无效");
+        if(c==="|") stages.push([]);
+        else {redirect=">";if(input[i+1]===">"){redirect=">>";i++;}}
+      } else {token+=c;started=true;}
+    }
+    if(quote) throw Error("引号未闭合");
+    push();
+    if(!stages.at(-1).length || stages.length>24 || (redirect&&!file)) throw Error("命令不完整或超过 24 段");
+    return {stages,redirect,file};
+  }
+  const lines=s=>s===""?[]:s.replace(/\r?\n$/,"").split(/\r?\n/);
+  const tsv=rows=>rows.map(row=>row.map(x=>String(x??"").replace(/[\t\r\n]/g," ")).join("\t")).join("\n");
+  const bytes=s=>new TextEncoder().encode(s);
+  function encode64(s) {
+    const data=bytes(s);
+    let binary="";
+    for(let i=0;i<data.length;i+=8192) binary+=String.fromCharCode(...data.subarray(i,i+8192));
+    return btoa(binary);
+  }
+  function pathFor(cwd,arg,dir=false) {
+    if(!arg) throw Error("缺少文件名");
+    const parts=arg.startsWith("/")?[]:cwd.split("/").filter(Boolean);
+    for(const piece of arg.replace(/^\/workspace(\/|$)/,"/").split("/")) {
+      if(!piece||piece===".") continue;
+      if(piece==="..") {
+        if(!parts.length) throw Error("无法离开工作区");
+        parts.pop();
+      } else parts.push(piece);
+    }
+    return dir&&!parts.length?"":WBMiniCore.pathOf(parts.join("/"));
+  }
+  const compare=new Intl.Collator("zh-CN",{numeric:true});
+  async function run(doc,input,env={}) {
+    const {stages,redirect,file}=parse(input);
+    let cwd=env.cwd||"",out="",next=doc;
+    const path=arg=>pathFor(cwd,arg);
+    const find=name=>doc.files.find(f=>f.path===name);
+    const read=name=>{
+      const f=find(name);
+      if(!f) throw Error("文件不存在 "+name);
+      return f.text;
+    };
+    function save(name,value,mode) {
+      const old=find(name);
+      if(mode===">"&&old) throw Error("文件已存在，请换一个文件名或用 >> 追加");
+      const prefix=mode===">>"&&old?old.text+(old.text&&!old.text.endsWith("\n")?"\n":""):"";
+      next=WBMiniCore.upsert(next,name,prefix+value);
+      out="已保存 "+name+" · "+bytes(prefix+value).length+" B";
+    }
+    for(const [index,stage] of stages.entries()) {
+      const [raw,...args]=stage,cmd=raw.toLowerCase(),[a,b]=args;
+      const standalone=stages.length===1&&!redirect;
+      const requireArgs=(min,max=min)=>{
+        if(args.length<min||args.length>max) throw Error(cmd+" 参数数量不正确，请输入 help");
+      };
+      if(!commands.includes(cmd)) throw Error("未知命令 "+cmd+"，输入 help 查看命令");
+      if(["cd","clear","touch","write","append","cp","mv","rm"].includes(cmd)&&!standalone)
+        throw Error("此命令需要独立运行");
+      if(index && !"grep cut head tail sort uniq freq wc json base64 sha256 urlencode urldecode check".split(" ").includes(cmd))
+        throw Error(cmd+" 不接受管道输入");
+      if(["ports","hosts","uris"].includes(cmd)) {
+        requireArgs(0);
+        const rows=env.reports?.[cmd]?.()||[];
+        if(!rows.length) throw Error(cmd==="uris"?"请在协议实验室检查地址并确认筛选结果":"请先导入报告或载入示例，并确认筛选结果");
+        out=tsv(rows);
+      } else if(cmd==="schemes") {
+        requireArgs(0);
+        out=tsv(WBAnalysis.catalogue.map(r=>[r.scheme,r.category,r.label,r.example]));
+      } else if(cmd==="help") out=help;
+      else if(cmd==="history") out=(env.history||[]).map((v,i)=>(i+1)+"  "+v).join("\n");
+      else if(cmd==="date") out=new Date().toISOString();
+      else if(cmd==="clear") return {doc,cwd,clear:true,output:""};
+      else if(cmd==="info"||cmd==="whoami") out=WBMiniCore.runMiniCommand(doc,cmd).output;
+      else if(cmd==="pwd") out="/workspace"+(cwd?"/"+cwd:"");
+      else if(cmd==="cd") {
+        requireArgs(0,1);
+        const dir=pathFor(cwd,a||"/",true);
+        if(dir&&!doc.files.some(f=>f.path.startsWith(dir+"/"))) throw Error("目录不存在");
+        cwd=dir;out="/workspace"+(cwd?"/"+cwd:"");
+      } else if(cmd==="ls"||cmd==="find") {
+        requireArgs(0,1);
+        const root=cwd?cwd+"/":"";
+        out=doc.files.map(f=>f.path).filter(p=>p.startsWith(root)).map(p=>p.slice(root.length))
+          .filter(p=>cmd==="ls"?p.startsWith(a||""):p.toLowerCase().includes((a||"").toLowerCase())).sort().join("\n");
+      } else if(cmd==="cat"||cmd==="stat") {
+        requireArgs(1);
+        const s=read(path(a));
+        out=cmd==="cat"?s:path(a)+"\t"+bytes(s).length+" B\t"+lines(s).length+" 行";
+      } else if(cmd==="touch"||cmd==="write"||cmd==="append") {
+        if(cmd==="touch") requireArgs(1);else requireArgs(2,10000);
+        save(path(a),args.slice(1).join(" "),cmd==="touch"?">":cmd==="append"?">>":"write");
+      } else if(cmd==="cp"||cmd==="mv"||cmd==="rm") {
+        requireArgs(cmd==="rm"?1:2);
+        const from=path(a),value=read(from);
+        if(cmd!=="cp") next={version:1,files:doc.files.filter(f=>f.path!==from)};
+        if(cmd==="rm") out="已删除 "+from;
+        else save(path(b),value,">");
+      } else if(cmd==="echo") out=args.join(" ");
+      else {
+        if(!index) throw Error("请通过管道传入文本，例如 cat 文件 | "+cmd);
+        if(cmd==="grep") {
+          const flags=/^-(?:i|v|iv|vi)$/.test(a)?a:"";
+          requireArgs(flags?2:1);
+          const norm=s=>flags.includes("i")?s.toLowerCase():s;
+          const keyword=norm(flags?b:a);
+          out=lines(out).filter(s=>norm(s).includes(keyword)!==flags.includes("v")).join("\n");
+        } else if(cmd==="cut") {
+          requireArgs(1);
+          if(!/^[1-9]\d?(,[1-9]\d?){0,15}$/.test(a)) throw Error("示例 cut 1,3");
+          const cols=a.split(",").map(Number);
+          out=lines(out).map(s=>{const parts=s.split("\t");return cols.map(c=>parts[c-1]||"").join("\t");}).join("\n");
+        } else if(cmd==="head"||cmd==="tail") {
+          requireArgs(0,1);
+          if(a!==undefined&&!/^[1-9]\d{0,4}$/.test(a)) throw Error("行数应为 1 到 99999");
+          out=(cmd==="head"?lines(out).slice(0,+(a||10)):lines(out).slice(-Number(a||10))).join("\n");
+        } else if(cmd==="sort") {
+          if(args.length && (args.length>1||a!=="-r")) throw Error("用法 sort [-r]");
+          const list=lines(out).sort(compare.compare);
+          out=(a?list.reverse():list).join("\n");
+        } else if(cmd==="uniq") {requireArgs(0);out=[...new Set(lines(out))].join("\n");}
+        else if(cmd==="freq") {
+          requireArgs(0);
+          const counts=new Map();
+          for(const line of lines(out)) counts.set(line,(counts.get(line)||0)+1);
+          out=[...counts].sort((x,y)=>y[1]-x[1]).map(([v,n])=>n+"\t"+v).join("\n");
+        } else if(cmd==="wc") {
+          if(args.length && (args.length>1||a!=="-l")) throw Error("用法 wc [-l]");
+          out=a?String(lines(out).length):lines(out).length+" 行 · "+bytes(out).length+" B";
+        } else if(cmd==="base64") {
+          if(args.length && (args.length>1||a!=="-d")) throw Error("用法 base64 [-d]");
+          out=a?new TextDecoder("utf-8",{fatal:true}).decode(Uint8Array.from(atob(out),x=>x.charCodeAt(0))):encode64(out);
+        } else {
+          requireArgs(0);
+          if(cmd==="check") out=tsv(WBAnalysis.batch(out).map(r=>[r.line,r.scheme,r.status,r.host,r.note]));
+          if(cmd==="json") out=JSON.stringify(JSON.parse(out),null,2);
+          if(cmd==="urlencode") out=encodeURIComponent(out);
+          if(cmd==="urldecode") out=decodeURIComponent(out);
+          if(cmd==="sha256") out=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes(out))),n=>n.toString(16).padStart(2,"0")).join("");
+        }
+      }
+      if(out.length>8*1024*1024 || out.split("\n",100002).length>100000) throw Error("中间结果过大，请缩小范围");
+    }
+    if(redirect) save(path(file),out,redirect);
+    if(out.length>48000) out=out.slice(0,48000)+"\n… 仅显示前 48000 字符，使用 > 文件名 保存结果";
+    return {doc:next,cwd,output:out};
+  }
+  g.WBTerminal={run,commands,groups};
+})(globalThis);
+
+</script>
+<script>
 (function () {
   "use strict";
   const { $, page, button, toast, modal, close, text } = WB;
   const core = WBMiniCore;
   let doc = {version:1,files:[]}, adapter, selected = "", saving = false;
-  let commands = [], cursor = 0;
+  let commands = [], cursor = 0, cwd = "", draft = "";
   page("files",`
     <div class="workspace fill">
       <div class="file-nav stack">
@@ -1444,11 +2340,15 @@ window.WBIcons = {
     <p id="file-note">正在打开浏览器存储…</p>`,
     button("backup","Database","备份与恢复","bare compact-action")+button("create","FilePlus2","新建","compact-action"));
   page("console",`
-    <p>只操作工具箱里的文本文件。输入 help 查看命令，按 ↑ 或 ↓ 浏览历史记录。</p>
+    <div class="row wrap"><p class="fill">分析已导入的数据与浏览器文件。Tab 补全，↑ ↓ 浏览历史，Ctrl+L 清屏。</p>
+    <button id="shell-help">命令参考</button></div>
+    <div class="row wrap shell-presets" id="presets"></div>
     <div class="terminal stack fill">
-      <pre id="out" class="fill" aria-live="polite">Web Bridge · Mini Shell&#10;/workspace</pre>
+      <div class="row"><strong>WEB BRIDGE</strong><span id="cwd" class="fill ellipsis">/workspace</span>
+        <span>浏览器 · <span id="cmd-count"></span> 条命令</span></div>
+      <pre id="out" class="fill" aria-live="polite">输入 help 查看命令，或点击上方示例填入命令行。&#10;示例   schemes | cut 2 | freq&#10;       ports | cut 5 | freq &gt; services.tsv</pre>
       <form class="row" id="shell-form"><span>$</span><input id="command" class="mono fill" spellcheck="false" autocomplete="off" aria-label="Mini 命令" placeholder="help" disabled><button>执行</button></form>
-    </div>`,button("clear-shell","Trash2","清屏","bare"));
+    </div>`,button("copy-shell","Copy","复制输出","bare compact-action")+button("clear-shell","Trash2","清屏","bare compact-action"));
   const find = path => doc.files.find(f=>f.path===path);
   function dirty() {
     const original = find(selected);
@@ -1567,27 +2467,66 @@ window.WBIcons = {
     $("out").scrollTop = $("out").scrollHeight;
   }
   $("clear-shell").onclick = () => { $("out").textContent = ""; };
+  $("copy-shell").onclick = () => WB.copy($("out").textContent);
+  $("cmd-count").textContent=WBTerminal.commands.length;
+  $("shell-help").onclick=async()=>{
+    const result=await WBTerminal.run(doc,"help");
+    modal("命令参考",'<pre class="code" id="cmd-help"></pre>');
+    $("cmd-help").textContent=result.output;
+  };
+  for(const [label,line] of [["主机记录","hosts | head 20"],["服务统计","ports | cut 5 | freq"],
+    ["报告变化","ports | grep 变化"],["协议错误","uris | grep 错误"],["协议分类","schemes | cut 2 | freq"],
+    ["文件列表","ls | sort"],["历史记录","history | tail 10"]]) {
+    const b=text("button",label);
+    b.title=line;
+    b.onclick=()=>{ $("command").value=line; $("command").focus(); };
+    $("presets").append(b);
+  }
   $("command").onkeydown = e => {
+    if(e.isComposing) return;
+    if(e.ctrlKey&&e.key.toLowerCase()==="l") {e.preventDefault();$("clear-shell").click();return;}
+    if(e.key==="Tab"&&!e.shiftKey) {
+      const el=$("command"),s=el.value;
+      if(!s || el.selectionStart!==s.length) return;
+      const word=s.split(/[\s|]/).at(-1),prefix=s.slice(0,s.length-word.length);
+      const root=cwd?cwd+"/":"";
+      const names=prefix.trim()===""||prefix.trim().endsWith("|")?WBTerminal.commands:
+        doc.files.map(f=>f.path).filter(p=>p.startsWith(root)).map(p=>p.slice(root.length));
+      const matches=names.filter(name=>name.startsWith(word));
+      if(!matches.length) return;
+      e.preventDefault();
+      if(matches.length===1) el.value=prefix+(/\s/.test(matches[0])?JSON.stringify(matches[0]):matches[0])+" ";
+      else print(matches.join("  "));
+      return;
+    }
     if (!["ArrowUp","ArrowDown"].includes(e.key)) return;
     e.preventDefault();
+    if(cursor===commands.length) draft=$("command").value;
     cursor = Math.min(commands.length,Math.max(0,cursor+(e.key==="ArrowUp"?-1:1)));
-    $("command").value = commands[cursor] || "";
+    $("command").value = commands[cursor] ?? draft;
   };
   $("shell-form").onsubmit = async e => {
     e.preventDefault();
     const c = $("command").value.trim();
-    if (!c || !adapter || saving) return;
+    if (!c || !adapter || saving || $("command").readOnly) return;
     commands = commands.concat(c).slice(-50);
     cursor = commands.length;
     $("command").value = "";
     print("$ "+c);
-    const result = core.runMiniCommand(doc,c);
-    if (result.clear) { $("out").textContent = "";return; }
-    if (result.doc!==doc) {
-      if (dirty()) {print("文件编辑器中有未保存的修改。请先保存或放弃修改。");return;}
-      if (!await persist(result.doc,selected)) {print("写入失败");return;}
-    }
-    print(result.output);
+    $("command").readOnly=true;
+    try {
+      const before=doc;
+      const result=await WBTerminal.run(doc,c,{cwd,history:commands,reports:WB.reports});
+      if (result.clear) { $("out").textContent = "";return; }
+      if (result.doc!==before) {
+        if (dirty() || doc!==before || saving) {print("文件编辑器有变动，请先保存修改。");return;}
+        if (!await persist(result.doc,selected)) {print("写入失败");return;}
+      }
+      cwd=result.cwd;
+      $("cwd").textContent="/workspace"+(cwd?"/"+cwd:"");
+      print(result.output);
+    } catch(err) { print("错误 · "+err.message); }
+    finally { $("command").readOnly=false; }
   };
 
   async function init() {

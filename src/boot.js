@@ -10,7 +10,8 @@
   app.id = "app";
   const files = [
     "src/mini.js", "src/icons.js", "src/bridge.js", "src/shell.js",
-    "src/http.js", "src/tools.js", "src/workspace.js", "src/service.js"
+    "src/http.js", "src/tools.js", "src/analysis.js", "src/reports.js", "src/audit.js",
+    "src/terminal.js", "src/workspace.js", "src/service.js"
   ];
   for (const file of files) {
     const script = document.createElement("script");
