@@ -24,6 +24,16 @@ async function test(browser,url,capture) {
   await p.click('#uri-grid [data-op="next"]');
   assert.equal(await p.locator("#uri-list td").first().textContent(),"51");
   await click("clear-uris");
+  const large=Array.from({length:5000},(_,i)=>"https://example.org/docs/"+i).join("\n");
+  await p.setInputFiles("#uri-file",{name:"list.txt",mimeType:"text/plain",buffer:Buffer.from(large)});
+  await p.locator("#uri-total",{hasText:"通过 5000"}).waitFor();
+  assert.equal(await p.textContent("#uri-grid .counter"),"1 / 100");
+  await click("clear-uris");
+  await p.focus("#uris");
+  await p.keyboard.insertText(large);
+  await p.locator("#uri-total",{hasText:"通过 5000"}).waitFor();
+  assert.equal(await p.locator("#uri-list tr").count(),50);
+  await click("clear-uris");
   await p.fill("#uris","https://example.org/\nmailto:hello@example.org\nmailto:broken\nmystery:1\nfile:///local\nhttps://example.org:99999/\ngeo:31.23,121.47");
   await p.locator("#uri-total",{hasText:"通过 3"}).waitFor();
   await p.selectOption("#uri-status","错误");
