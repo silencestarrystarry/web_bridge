@@ -71,3 +71,9 @@ node scripts/browser-smoke.cjs
 ```
 
 浏览器测试需要当前 Node 环境可加载 Playwright、已安装 Edge，或将 `BROWSER_CHANNEL` 设为 `chrome` 使用 Chrome。测试脚本会启动临时回环服务并在完成后关闭。MuMu 分支使用模拟 UA 和拦截请求验证，未实测真实模拟器网络。
+
+## Pages 发布与实测
+
+V5 分支 `codex/web-bridge-v5-workbench` 的前端或启动器更新会触发 [发布流程](https://github.com/silencestarrystarry/web_bridge/actions/workflows/pages-v5.yml)。测试通过后，流程将浏览器所需的静态文件和单文件版写入 `gh-pages`，保留已有的旧版下载路径，并核对公网文件内容。也可以在 Actions 中手动运行。
+
+在 18999 端口空闲时运行 `node scripts/pages-smoke.cjs`，可用独立的浏览器会话实测已发布的版本。脚本会在该会话中授予 Pages 本地网络访问权限，验证纯前端操作、真实连接和服务关闭后的回退。截图保存在 `.checks/`。最后一次健康检查的连接被拒绝是预期结果。

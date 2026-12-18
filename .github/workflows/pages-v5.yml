@@ -57,6 +57,7 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
       pages: write
     steps:
@@ -79,5 +80,32 @@ jobs:
             git commit -m "Publish Web Bridge V5 from $GITHUB_SHA"
             git push origin HEAD:gh-pages
           fi
-          # Pushes with GITHUB_TOKEN do not trigger branch-based Pages builds.
-          gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"
+          # Some branch pushes already queue a Pages build. A second request cancels it.
+          rev=$(git rev-parse HEAD)
+          for delay in 0 5 10; do
+            sleep "$delay"
+            state=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?event=dynamic&head_sha=$rev" \
+              --jq '[.workflow_runs[] | select(.name == "pages build and deployment")][0] | .conclusion // .status // ""')
+            if [ -n "$state" ]; then break; fi
+          done
+          echo "Pages build for $rev: ${state:-none}"
+          case "$state" in
+            success|queued|in_progress|waiting|pending|requested) ;;
+            *) gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds" ;;
+          esac
+      - name: Verify published files on the public site
+        timeout-minutes: 5
+        run: |
+          rev=$(git rev-parse HEAD)
+          base="https://silencestarrystarry.github.io/web_bridge"
+          for file in index.html src/boot.js src/service.js styles/workbench.css dist/Web-Bridge.html; do
+            for attempt in {1..20}; do
+              if curl --fail --silent --show-error --max-time 15 "$base/$file?rev=$rev&check=$attempt" \
+                -o "$RUNNER_TEMP/live" && cmp -s "$file" "$RUNNER_TEMP/live"; then
+                echo "Verified $file"
+                break
+              fi
+              if [ "$attempt" = 20 ]; then echo "::error::Public $file differs from $rev"; exit 1; fi
+              sleep 8
+            done
+          done
