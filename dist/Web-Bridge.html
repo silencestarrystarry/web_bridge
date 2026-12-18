@@ -2036,6 +2036,19 @@ window.WBIcons = {
     } catch(err) { $("uri-total").textContent=err.message; }
     filterURI();
   }
+  const editor=$("uris");
+  editor.addEventListener("beforeinput", e=>{
+    // Avoid thousands of native line insertions for a single pasted list.
+    if(!e.cancelable || e.isComposing || !["insertText","insertFromPaste"].includes(e.inputType) ||
+       !e.data || e.data.length<4096 || !e.data.includes("\n")) return;
+    e.preventDefault();
+    if(editor.value.length-editor.selectionEnd+editor.selectionStart+e.data.length>2097152) {
+      toast("输入超过 2 MiB，原文保持不变");
+      return;
+    }
+    editor.setRangeText(e.data,editor.selectionStart,editor.selectionEnd,"end");
+    editor.dispatchEvent(new Event("input",{bubbles:true}));
+  });
   $("uris").oninput=()=>{
     revision++;clearTimeout(timer);all=[];filterURI();
     $("uri-total").textContent="待检查";
