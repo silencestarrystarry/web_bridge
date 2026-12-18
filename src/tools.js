@@ -1,7 +1,7 @@
 (function () {
   "use strict";
   const {$, button, page, copy, table, text} = WB;
-  const {request, httpURL, inspectURI} = WBBridge;
+  const {request, httpURL} = WBBridge;
   page("ping",`
     <p>向指定的 HTTP 服务发送一次 GET 请求，测量浏览器收到响应所需的时间。</p>
     <form id="ping-form" class="row">
@@ -50,29 +50,6 @@
       samples = samples.slice(0,15);
       table($("samples"),samples);
     }
-  };
-
-  page("uri",`
-    <p>每行输入一个 URI，批量检查格式和主机字段。只做本地解析，无法判断设备是否安装或已打开对应应用。</p>
-    <textarea id="uris" class="code" spellcheck="false" aria-label="待检查的 URI" rows="7" placeholder="https://example.com/docs&#10;mailto:hello@example.com&#10;ssh://dev@example.com:22"></textarea>
-    <div class="row tool-row"><button id="inspect" class="primary">检查格式</button><button id="uri-example">填入示例</button><span id="uri-total" role="status"></span></div>
-    <div class="box"><table><thead><tr><th>行号</th><th>协议</th><th>主机与端口</th><th>结果</th></tr></thead><tbody id="uri-list"></tbody></table></div>`,
-    button("clear-uris","Trash2","清空","bare"));
-  $("uris").oninput = () => {
-    $("uri-total").textContent = "";
-    table($("uri-list"),[]);
-  };
-  $("uri-example").onclick = () => { $("uris").value = $("uris").placeholder; $("uris").oninput(); };
-  $("clear-uris").onclick = () => { $("uris").value = ""; $("uris").oninput(); };
-  $("inspect").onclick = () => {
-    const entries = $("uris").value.split("\n").map((s,i)=>[s.trim(),i+1]).filter(([v])=>v);
-    if (entries.length>500 || !entries.length) {
-      $("uri-total").textContent = "请填写 1 到 500 行地址。";
-      return;
-    }
-    const lines = entries.map(([s,i])=>[i,...inspectURI(s)]);
-    table($("uri-list"),lines);
-    $("uri-total").textContent = "共 "+lines.length+" 条，格式有效 "+lines.filter(r=>r[3]==="格式有效").length+" 条";
   };
 
   const transforms = {
