@@ -35,7 +35,7 @@
       const c=input[i];
       if(quote) {
         if(c===quote) quote="";
-        else if(c==="\\" && input[i+1]===quote) token+=input[++i];
+        else if(c==="\\" && (input[i+1]===quote || input[i+1]==="\\")) token+=input[++i];
         else token+=c;
       } else if(c==='"'||c==="'") {quote=c;started=true;}
       else if(/\s/.test(c)) push();
@@ -187,5 +187,5 @@
     if(out.length>48000) out=out.slice(0,48000)+"\n… 仅显示前 48000 字符，使用 > 文件名 保存结果";
     return {doc:next,cwd,output:out};
   }
-  g.WBTerminal={run,commands,groups};
+  g.WBTerminal={run,commands,groups,parse};
 })(globalThis);

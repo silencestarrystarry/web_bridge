@@ -36,11 +36,12 @@ async function main() {
       const res = await p.goto(site+suffix);
       console.log(res.status(),res.url(),await p.title(),res.headers()["last-modified"]);
       assert.equal(res.status(),200);
-      assert.match(await res.text(),/<title>Web Bridge · Browser Mini<\/title>/);
+      assert.match(await res.text(),/<title>Web Bridge · 工作台<\/title>/);
     };
     const click = id => p.click("#"+id);
     await visit("?mode=mini");
     await p.waitForSelector("#app[data-state=idle]");
+    await click("mini-tab");
     await click("nav-codec");
     await p.fill("#codec-input","你好");
     await p.selectOption("#transform","Base64 编码");
@@ -52,10 +53,11 @@ async function main() {
     await click("save");
     await p.locator("#dirty",{hasText:"已保存"}).waitFor();
     await p.reload();
-    await click("nav-console");
+    await p.waitForSelector("#command");
     await p.fill("#command","cat test/pages.txt");
     await p.press("#command","Enter");
-    assert.match(await p.textContent("#out"), /V5 测试/);
+    await p.locator("#out",{hasText:"V5 测试"}).waitFor();
+    await click("mini-tab");
     await click("nav-diagnostics");
     await click("run-smoke");
     await p.locator("#smoke-status",{hasText:"通过"}).waitFor();
@@ -70,9 +72,11 @@ async function main() {
     assert.ok(String(started[0]).includes(local));
     await context.grantPermissions(["local-network-access"],{origin:new URL(site).origin});
     await visit("");
+    await p.waitForSelector("#app[data-state=ready]");
+    await click("full-tab");
     await p.waitForSelector("#features");
     assert.equal(await p.textContent("#connection-label"),"已连接");
-    assert.match(await p.textContent("#service-name"),/5\.0\.0/);
+    assert.match(await p.textContent("#service-name"),/5\.1\.0/);
     await p.screenshot({path:".checks/pages-live.png"});
     await click("to-echo");
     await click("send");
@@ -92,6 +96,7 @@ async function main() {
     await stopped;
     await visit("");
     await p.waitForSelector("#app[data-state=idle]");
+    await click("mini-tab");
     await click("nav-codec");
     assert.equal(await p.textContent("#connection-label"),"仅浏览器");
     assert.equal(localRequests.length,4);

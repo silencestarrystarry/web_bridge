@@ -17,7 +17,7 @@ ASSETS = {
     "/styles/workbench.css": "styles/workbench.css",
     **{f"/src/{name}.js": f"src/{name}.js" for name in
        ("boot", "icons", "bridge", "shell", "mini", "http", "tools", "analysis", "reports",
-        "audit", "terminal", "workspace", "service")},
+        "audit", "terminal", "workspace", "catalog", "dock", "commands", "service")},
 }
 TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
 

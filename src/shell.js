@@ -17,52 +17,57 @@
   }
   const root = $("app");
   root.removeAttribute("style");
-  const groups = [
-    ["网络调试",["http","Globe","HTTP 请求"],["ping","Activity","HTTP Ping"],["ports","Server","端口报告"],["uri","Link2","协议实验室"]],
-    ["实用工具",["codec","Braces","文本处理"],["diagnostics","LaptopMinimal","环境自检"]],
-    ["工作空间",["files","Files","文本文件"],["console","SquareTerminal","分析终端"]],
-    ["服务",["overview","Server","服务概览"],["lab","FlaskConical","响应模拟"]]
+  const pages = [
+    ["commands","Zap","命令"],["http","Globe","HTTP 请求"],["ping","Activity","HTTP Ping"],
+    ["ports","Server","端口报告"],["uri","Link2","协议实验室"],["codec","Braces","文本处理"],["diagnostics","LaptopMinimal","环境自检"],
+    ["files","Files","文本文件"],["logs","ScrollText","运行日志"],["overview","Server","服务概览"],["lab","FlaskConical","响应模拟"]
   ];
-  const pages = groups.flatMap(g => g.slice(1));
-  const tab = (id,img,title) => `<button id="${id}" type="button">${icon(img,17)}<span>${title}</span></button>`;
+  const tools = ["http","ping","ports","uri","codec","diagnostics"];
+  const service = ["overview","lab"];
+  const item = (id, name, title, hint=title) =>
+    `<button id="${id}" type="button" title="${hint}">${icon(name,18)}<span>${title}</span></button>`;
   root.innerHTML = `
     <header>
-      <div class="brand">
-        <svg viewBox="0 0 32 32" width="31" height="31" aria-hidden="true">
-          <rect width="32" height="32" rx="8" fill="#5354df"/>
-          <path d="M6.5 22v-6.5a6 6 0 0 1 12 0V22M13.5 22v-6.5a6 6 0 0 1 12 0V22" fill="none" stroke="white" stroke-width="2.7" stroke-linecap="round"/>
-        </svg>Web Bridge
-      </div>
-      <div class="row head-start">
-        ${button("nav-trigger","PanelLeft","切换侧边栏","square bare")}
-        <nav aria-label="视图">${tab("mini-tab","Cable","浏览器工具箱")}${tab("full-tab","Server","服务工作台")}</nav>
+      <div class="brand"><b>WB</b><span>Web Bridge</span></div>
+      <div class="targets row">
+        <div class="mode-strip row"><button id="pick-auto">自动</button><button id="pick-pc">本机</button><button id="pick-mumu">MuMu</button></div>
+        <form class="row" id="quick-form">
+          <input id="quick-url" aria-label="服务地址" spellcheck="false" autocomplete="off" class="mono">
+          <button id="quick-connect" class="primary">连接</button>
+        </form>
       </div>
       <div class="head-end row">
-        <button id="connection" class="bare"><i class="dot"></i><span id="connection-label" aria-live="polite">仅浏览器</span>${icon("ChevronDown",15)}</button>
-        <span class="vline"></span>
-        ${button("theme","Moon","深色模式","square bare")}
+        <button id="connection" title="连接设置"><i class="dot"></i><span id="connection-label" aria-live="polite">仅浏览器</span>${icon("ChevronDown",14)}</button>
+        ${button("settings","Settings2","连接设置","square")}
+        ${button("theme","Moon","深色模式","square")}
+        ${button("toggle-dock","PanelRight","切换终端","square")}
       </div>
     </header>
-    <div id="scrim" hidden></div>
-    <aside id="sidebar">
-      <div class="nav-list">${groups.map(([title,...items],i) => `
-        <section data-side="${i===3?"full":"mini"}">
-          <h3>${title}</h3>
-          ${items.map(([id,img,label])=>tab("nav-"+id,img,label)).join("")}
-        </section>`).join("")}
-      </div>
-      <button class="host" id="settings">
-        <span class="machine">${icon("Monitor",19)}</span>
-        <span><strong id="host-title">连接设置</strong><small id="host-address"></small></span>
-        ${icon("Settings2",17)}
-      </button>
-    </aside>
-    <main id="content">${pages.map(([id])=>`<section id="page-${id}" class="page" hidden></section>`).join("")}</main>
+    <div class="mobile-tabs">
+      ${item("to-work","PanelsTopLeft","工作区")}
+      ${item("to-terminal","SquareTerminal","终端")}
+    </div>
+    <nav id="rail" aria-label="工作区">
+      ${item("nav-commands","Zap","命令","命令模板 · Ctrl+K")}
+      ${item("mini-tab","Wrench","工具箱","浏览器工具箱")}
+      ${item("nav-files","FolderOpen","文件")}
+      ${item("nav-logs","ScrollText","日志")}
+      ${item("full-tab","Server","服务","服务工作台")}
+      <div class="fill"></div>
+      ${item("nav-console","SquareTerminal","终端","切换终端")}
+    </nav>
+    <main id="content">
+      <div id="sections" class="row">${pages.filter(([id])=>tools.includes(id)||service.includes(id))
+          .map(([id,img,title])=>item("nav-"+id,img,title)).join("")}</div>
+      ${pages.map(([id])=>`<section id="page-${id}" class="page" hidden></section>`).join("")}
+    </main>
+    <div id="dock-divider" tabindex="0" role="separator" aria-label="调整终端宽度" aria-orientation="vertical" title="拖动调整终端宽度，双击复位"></div>
+    <aside id="dock" aria-label="浏览器终端"></aside>
     <footer>
       <span id="stage">Stage 0</span><span class="vline"></span>
-      <span id="profile"></span>
+      <span id="profile"></span><span class="mono" id="host-address"></span>
       <span class="fill"></span><span>${icon("Database",13)}<span id="store-label">初始化存储</span></span>
-      <span class="vline"></span><span class="mono">v5.0.0</span>
+      <span class="vline"></span><span class="mono">v5.1.0</span>
     </footer>
     <div id="shade" hidden><section role="dialog" aria-modal="true" aria-labelledby="dialog-title" class="dialog">
       <div class="row"><h2 class="fill" id="dialog-title"></h2>${button("close","X","关闭","square bare")}</div>
@@ -70,40 +75,75 @@
     </section></div>
     <div id="toast" role="status" hidden></div>`;
 
-  let mini = "http", full = "overview", current, returnFocus, toastTimer;
-  const narrow = () => matchMedia("(max-width: 760px)").matches;
-  function toggleMenu(open) {
-    if (narrow()) {
-      root.classList.toggle("open",open);
-      $("scrim").hidden = !open;
-    } else {
-      root.classList.toggle("compact",!open);
-    }
-    $("nav-trigger").setAttribute("aria-expanded", String(open));
+  let mini = "http", current, returnFocus, toastTimer;
+  const media = matchMedia("(max-width:960px)");
+  function dock(open, focus=false) {
+    if (media.matches) root.classList.toggle("terminal-only",open);
+    else root.classList.toggle("dock-hidden",!open);
+    $("to-terminal").setAttribute("aria-current",String(open));
+    $("to-work").setAttribute("aria-current",String(!open));
+    for (const key of ["nav-console","toggle-dock"]) $(key).setAttribute("aria-expanded",String(open));
+    if (open && focus) $("command").focus();
   }
-  $("nav-trigger").onclick = () => toggleMenu(narrow() ? !root.classList.contains("open") : root.classList.contains("compact"));
-  $("scrim").onclick = () => toggleMenu(false);
-  window.addEventListener("resize", () => {
-    if (!narrow()) { root.classList.remove("open"); $("scrim").hidden = true; }
-  });
+  const toggle = () => dock(media.matches ? !root.classList.contains("terminal-only") : root.classList.contains("dock-hidden"),true);
+  $("toggle-dock").onclick = $("nav-console").onclick = toggle;
+  $("to-work").onclick = () => dock(false);
+  $("to-terminal").onclick = () => dock(true);
   function show(id) {
-    const service = id === "overview" || id === "lab";
-    if (service) full = id;
-    else mini = id;
+    if (id==="console") {dock(true,true);return;}
+    const selected = pages.find(p=>p[0]===id);
+    if (!selected) return;
+    if (tools.includes(id)) mini = id;
     current = id;
-    root.querySelectorAll("[data-side]").forEach(group => { group.hidden = group.dataset.side !== (service?"full":"mini"); });
-    pages.forEach(([name]) => {
-      $("page-"+name).hidden = name !== id;
-      $("nav-"+name).setAttribute("aria-current", String(name === id));
-    });
-    $("full-tab").setAttribute("aria-current",String(service));
-    $("mini-tab").setAttribute("aria-current",String(!service));
-    if (narrow()) toggleMenu(false);
-    document.title = pages.find(p => p[0]===id)[2] + " · Web Bridge";
+    if (media.matches) dock(false);
+    if (id==="commands") $("page-commands").classList.remove("inspecting");
+    const tabs = tools.includes(id) ? tools : service.includes(id) ? service : [];
+    $("sections").hidden = !tabs.length;
+    for (const [name] of pages) {
+      $("page-"+name).hidden = name!==id;
+      const nav = $("nav-"+name);
+      if (tabs.length && nav.parentNode===$("sections")) nav.hidden = !tabs.includes(name);
+      nav.setAttribute("aria-current",String(name===id));
+    }
+    $("mini-tab").setAttribute("aria-current",String(tabs===tools));
+    $("full-tab").setAttribute("aria-current",String(tabs===service));
+    document.title = selected[2]+" · Web Bridge";
   }
   for (const [id] of pages) $("nav-"+id).onclick = () => show(id);
   $("mini-tab").onclick = () => show(mini);
-  $("full-tab").onclick = () => show(full);
+  $("full-tab").onclick = () => show("overview");
+
+  const divider = $("dock-divider");
+  const width = value => {
+    const size = Math.min(Math.max(320,Math.round(value)),Math.max(320,window.innerWidth-626));
+    root.style.setProperty("--dock",size+"px");
+    divider.setAttribute("aria-valuenow",size);
+    return size;
+  };
+  function relayout() {
+    if (!media.matches) {
+      root.classList.remove("terminal-only");
+      width(load("dockWidth") || innerWidth * 0.36);
+    }
+    dock(media.matches ? root.classList.contains("terminal-only") : !root.classList.contains("dock-hidden"));
+  }
+  window.addEventListener("resize",relayout);
+  divider.onpointerdown = e => {
+    divider.setPointerCapture(e.pointerId);
+    divider.onpointermove = move => width(innerWidth-move.clientX);
+  };
+  divider.onlostpointercapture = () => {
+    divider.onpointermove = null;
+    save("dockWidth",$("dock").offsetWidth);
+  };
+  divider.ondblclick = () => save("dockWidth",width(innerWidth*0.36));
+  divider.onkeydown = e => {
+    if (["ArrowLeft","ArrowRight"].includes(e.key)) {
+      e.preventDefault();
+      save("dockWidth",width($("dock").offsetWidth+(e.key==="ArrowLeft"?24:-24)));
+    }
+  };
+  relayout();
   function page(id, html, actions="") {
     const section = $("page-"+id);
     section.innerHTML = `<div class="title-row row"><h1 class="fill">${pages.find(p => p[0]===id)[2]}</h1>${actions}</div>${html}`;
@@ -137,7 +177,7 @@
       const first = items[0], last = items[items.length-1];
       if (e.shiftKey && document.activeElement===first) {e.preventDefault();last.focus();}
       if (!e.shiftKey && document.activeElement===last) {e.preventDefault();first.focus();}
-    } else if (e.key==="Escape" && narrow()) toggleMenu(false);
+    } else if (e.key==="Escape" && media.matches) dock(false);
   });
   function theme(dark) {
     root.dataset.theme = dark?"dark":"light";
@@ -167,7 +207,7 @@
       target.append(tr);
     }
   }
-  show("http");
-  window.WB = {$, button, icon, page, text, show, load, save, toast, modal, close, copy, table,
-    get current() { return current; }, get busy() { return !$("shade").hidden || root.classList.contains("open"); }};
+  show("commands");
+  window.WB = {$, button, icon, page, text, show, dock, load, save, toast, modal, close, copy, table,
+    get current() { return current; }, get busy() { return !$("shade").hidden; }};
 })();

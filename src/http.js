@@ -198,6 +198,7 @@
       if (!data.truncated && /^[\s]*[[{]/.test(data.text)) {
         try { data.pretty = JSON.stringify(JSON.parse(data.text),null,2); } catch (_) {}
       }
+      WB.record(verb+" · "+new URL(url).host,"HTTP "+data.status+" · "+data.bytes+" B\n"+(data.pretty||"（无响应体）"),data.ok,data.ms);
       showResult("result");
       $("metrics").replaceChildren(text("b","HTTP "+data.status,data.ok?"good":"bad"),
         text("span",data.ms+" ms"),text("span",data.bytes+" B"+(data.truncated?" · 已截断":"")));
@@ -206,6 +207,7 @@
     } catch (e) {
       if (op && active!==op) return;
       if (op) remember({verb,url,status:e.message==="请求已取消"?"已取消":"失败"});
+      WB.record(verb,e.message,false);
       showResult("feedback", e.message);
     } finally {
       if (op === active || !op) { active = null; sending(false); }
@@ -214,7 +216,7 @@
   $("send").onclick = send;
   $("url").onkeydown = e => {if (e.key==="Enter" && !e.ctrlKey && !e.metaKey) send();};
   document.addEventListener("keydown",e => {
-    if (WB.current==="http" && !WB.busy && (e.ctrlKey||e.metaKey) && e.key==="Enter") {
+    if (!$("dock").contains(e.target) && WB.current==="http" && !WB.busy && (e.ctrlKey||e.metaKey) && e.key==="Enter") {
       e.preventDefault();
       if (!active) send();
     }

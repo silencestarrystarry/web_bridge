@@ -11,7 +11,7 @@ class Companion:
 
     def respond(self, method, path, params, body, content_type):
         if path == "/api/health":
-            return 200, {"ok": True, "service": "web-bridge", "version": "5.0.0",
+            return 200, {"ok": True, "service": "web-bridge", "version": "5.1.0",
                          "capabilities": ["health", "echo", "mock"],
                          "uptime": int(time.monotonic() - self.started)}
         if path == "/api/echo":

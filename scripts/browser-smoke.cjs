@@ -30,6 +30,9 @@ async function main() {
     const wait = id => page.waitForSelector("#"+id);
     const read = id => page.textContent("#"+id);
     await page.goto(host);
+    await page.waitForSelector("#app[data-state=ready]");
+    await wait("cmd-list");
+    await click("full-tab");
     await wait("features");
     assert.equal(await read("connection-label"),"已连接");
     await click("to-echo");
@@ -51,7 +54,7 @@ async function main() {
     await click("to-lab");
     await page.selectOption("#mock-status","429");
     await click("mock-run");
-    await page.getByText(/HTTP 429/).waitFor();
+    await page.locator("#mock-result",{hasText:"HTTP 429"}).waitFor();
     await click("mini-tab");
     assert.equal(await page.inputValue("#method"),"POST");
     await click("res-text");
@@ -66,7 +69,7 @@ async function main() {
     await page.fill("#filename","notes/测试.txt");
     await page.fill("#document","保存前");
     await click("full-tab");
-    await click("mini-tab");
+    await click("nav-files");
     assert.equal(await page.inputValue("#document"),"保存前");
     await click("backup");
     assert.equal(await page.isVisible("#backup-data"),false);
@@ -76,12 +79,12 @@ async function main() {
     assert.equal(JSON.parse(await page.inputValue("#backup-data")).files[0].text,"保存前");
     await click("close");
     await page.reload();
-    await wait("features");
-    await click("mini-tab");
-    await click("nav-console");
+    await page.waitForSelector("#app[data-state=ready]");
+    await wait("command");
     await page.fill("#command","cat notes/测试.txt");
     await page.press("#command","Enter");
-    assert.match(await read("out"),/保存前/);
+    await page.locator("#out",{hasText:"保存前"}).waitFor();
+    await click("mini-tab");
     await click("nav-codec");
     await page.fill("#codec-input","你好");
     await page.selectOption("#transform","Base64 编码");
@@ -99,9 +102,54 @@ async function main() {
     await page.locator("#smoke-status",{hasText:"通过"}).waitFor();
     console.log("PASS draft, backup, persisted files, Mini Shell, UTF-8 Base64, URI and self-check");
 
-    for(const width of [320,390,768,1366]){
+    await click("nav-commands");
+    await page.fill("#cmd-search","POST");
+    await page.press("#cmd-search","Enter");
+    await page.fill("#fields textarea",'{"note":"参数保留"}');
+    await click("favorite");
+    await click("execute-template");
+    await page.locator("#out",{hasText:"参数保留"}).waitFor();
+    await click("fill-terminal");
+    assert.match(await page.inputValue("#command"),/参数保留/);
+    await click("keep-command");
+    await page.fill("#new-name","项目回显");
+    await click("new-save");
+    await click("cmd-io");
+    assert.equal(JSON.parse(await page.inputValue("#template-json"))[0].title,"项目回显");
+    await page.fill("#template-json",'[{"title":"sample","command":"unknown invalid"}]');
+    await click("import");
+    assert.match(await read("import-error"),/未知命令/);
+    await page.fill("#template-json",'[{"title":"当前环境","command":"env page json"}]');
+    await click("import");
+    await click("execute-template");
+    await page.locator("#out .line:last-child",{hasText:"页面来源"}).waitFor();
+    await click("term-history");
+    await page.click("#past button:first-child");
+    assert.equal(await page.inputValue("#command"),"env page json");
+    await click("nav-logs");
+    await page.fill("#filter-log","参数保留");
+    assert.equal(await page.locator("#entries button").count(),1);
+    await click("nav-commands");
+    await page.click('[data-group="收藏"]');
+    await page.click('[data-key="post"]');
+    assert.match(await page.inputValue("#fields textarea"),/参数保留/);
+    await click("pick-mumu");
+    assert.match(await page.inputValue("#fields input"),/^http:\/\/10\.0\.2\.2:18999/);
+    await click("pick-auto");
+    assert.equal(await page.inputValue("#quick-url"),host);
+    await click("quick-connect");
+    await page.waitForSelector("#app[data-state=ready]");
+    await click("toggle-dock");
+    assert.equal(await page.isVisible("#command"),false);
+    await click("toggle-dock");
+    assert.equal(await page.isVisible("#command"),true);
+    await page.reload();
+    await page.click('[data-group="自定义"]');
+    assert.equal(await page.locator("#cmd-list .cmd-select").count(),2);
+    console.log("PASS command forms, terminal, favorites, templates, invalid import, history, logs and target switching");
+    for(const width of [320,390,768,1024,1366]){
       await page.setViewportSize({width,height:720});
-      for(const id of ["http","files","codec","diagnostics","uri","ping","console","overview","lab"]) {
+      for(const id of ["commands","http","files","codec","diagnostics","uri","ping","logs","overview","lab"]) {
         await page.evaluate(name=>window.WB.show(name),id);
         const overflow=await page.evaluate(name=>{
           const panel=document.getElementById("page-"+name);
@@ -110,7 +158,7 @@ async function main() {
         assert.ok(overflow<=1, width+" "+id+" overflow "+overflow);
       }
     }
-    console.log("PASS layout width at 320, 390, 768 and 1366 px");
+    console.log("PASS layout width at 320, 390, 768, 1024 and 1366 px");
     const mobile=await open({userAgent:"Mozilla/5.0 (Linux; Android 12; MuMu)",viewport:{width:390,height:780}});
     const calls=[];
     await mobile.route("**/api/health",route=>{
@@ -132,8 +180,13 @@ async function main() {
     await mobile.reload();
     await mobile.waitForSelector("#app[data-state=idle]");
     assert.deepEqual(calls.slice(1),Array(2).fill("http://192.0.2.33:9000/api/health"));
-    assert.equal(await mobile.isVisible("#page-http"),true);
-    await mobile.click("#nav-trigger");
+    assert.equal(await mobile.isVisible("#page-commands"),true);
+    await mobile.click('[data-key="env"]');
+    await mobile.click("#execute-template");
+    await mobile.waitForSelector("#out");
+    await mobile.click("#to-work");
+    await mobile.click("#back-list");
+    await mobile.click("#mini-tab");
     await mobile.click("#nav-uri");
     await mobile.waitForSelector("#uris");
     console.log("PASS portable file, forced Mini, mocked MuMu target, persisted override and clean fallback");
@@ -156,6 +209,7 @@ async function main() {
     const sandbox=await open();
     await sandbox.setContent('<iframe width="960" height="640" sandbox="allow-scripts" src="'+host+'/?mode=mini"></iframe>');
     const frame=sandbox.frameLocator("iframe");
+    await frame.locator("#mini-tab").click();
     await frame.locator("#nav-diagnostics").click();
     await frame.locator("#run-smoke").click();
     await frame.locator("#smoke-status",{hasText:"通过"}).waitFor();
@@ -167,6 +221,7 @@ async function main() {
     const gate = new Promise(r=>{resolve=r;});
     await slow.route("**/api/health", async route=>{ await gate; await route.continue(); });
     await slow.goto(host);
+    await slow.click("#mini-tab");
     await slow.fill("#url",host+"/api/echo");
     resolve();
     await slow.waitForSelector("#app[data-state=ready]");

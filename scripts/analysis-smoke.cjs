@@ -17,6 +17,7 @@ async function test(browser,url,capture) {
     if(capture) await p.screenshot({path:".checks/"+name+".png"});
   }
   await p.goto(url+"?mode=mini",{timeout:40000});
+  await click("mini-tab");
   await click("nav-uri");
   await click("check-all");
   await p.locator("#uri-total",{hasText:"通过 112"}).waitFor();
@@ -70,7 +71,7 @@ async function test(browser,url,capture) {
   const csv=await (await download).path();
   const data=require("node:fs").readFileSync(csv,"utf8");
   assert.equal(data.trim().split("\n").length,3);
-  await click("nav-console");
+  await p.waitForSelector("#command");
   async function cmd(input,match) {
     await p.fill("#command",input);
     await p.press("#command","Enter");
@@ -101,7 +102,7 @@ async function test(browser,url,capture) {
     for(const name of ["uri","ports","console"]) {
       await p.evaluate(n=>WB.show(n),name);
       const overflow=await p.evaluate(n=>{
-        const panel=document.getElementById("page-"+n);
+        const panel=document.getElementById(n==="console"?"dock":"page-"+n);
         return Math.max(document.documentElement.scrollWidth-window.innerWidth,panel.scrollWidth-panel.clientWidth);
       },name);
       assert.ok(overflow<=1,name+" at "+width+" overflow "+overflow);

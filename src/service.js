@@ -10,11 +10,9 @@
   };
   const miniOnly = new URLSearchParams(location.search).get("mode")==="mini";
   let prefs = load("profile") || {};
-  let target, session, switchOnSuccess = false;
+  let target, session, manual=false, editing=false;
   try { target = resolveTarget(prefs,env); }
   catch (_) { prefs = {};target = resolveTarget({},env); }
-  const initialInteraction = () => { switchOnSuccess = false; };
-  for (const kind of ["pointerdown","keydown","input"]) document.addEventListener(kind,initialInteraction,true);
 
   page("overview",`
     <div class="server-top row wrap">
@@ -69,7 +67,10 @@
       simulation = op;
       $("mock-result").textContent = "正在等待响应…";
       const res = await op.promise;
-      if (simulation===op) $("mock-result").textContent = "HTTP "+res.status+" · "+res.ms+" ms\n\n"+(res.text || "（无响应体）");
+      if (simulation===op) {
+        $("mock-result").textContent = "HTTP "+res.status+" · "+res.ms+" ms\n\n"+(res.text || "（无响应体）");
+        WB.record("响应模拟",$("mock-result").textContent,res.ok,res.ms);
+      }
     } catch (err) { $("mock-result").textContent = err.message; }
     finally { simulation = null; $("mock-run").disabled = false; }
   };
@@ -89,7 +90,12 @@
     $("profile").textContent = target.label;
     $("host-address").textContent = new URL(target.origin).host;
     $("settings").title = "连接设置 · "+target.origin;
-    $("host-title").textContent = ready?"已连接服务":"连接设置";
+    if (!editing) $("quick-url").value=target.origin;
+    WB.setTarget(target.origin);
+    for (const id of ["auto","pc","mumu"]) {
+      $("pick-"+id).setAttribute("aria-current",String(!editing && (prefs.mode||"auto")===id));
+    }
+    $("quick-connect").textContent=checking?"取消":ready && !editing?"刷新":"连接";
     $("service-name").textContent = ready?"Web Bridge · "+health.version:checking?"正在检查服务":"服务未连接";
     $("service-desc").textContent = ready?"健康检查通过":next.error || (checking?"正在等待健康响应…":"浏览器工具箱可独立使用。");
     const details = [["目标",target.label],["服务地址",next.origin],["自动连接",miniOnly?"本次跳过":prefs.auto===false?"关闭":"开启"]];
@@ -113,22 +119,58 @@
     if (!ready && simulation) simulation.cancel();
     WB.defaultURL(target.origin+"/api/health");
     WB.pingDefault(target.origin+"/api/health");
-    if (ready && switchOnSuccess && !WB.busy) show("overview");
-    if (!checking) switchOnSuccess = false;
+    if (!checking && manual) {
+      if (ready || next.error) WB.record("服务连接 · "+new URL(next.origin).host,ready?"Web Bridge "+health.version+" · "+health.capabilities.join(", "):next.error,ready,next.ms);
+      manual=false;
+    }
   }
   const connection = connector(request,update);
-  function connect(jump) {
-    switchOnSuccess = jump;
+  function connect(userAction=true) {
+    manual=userAction;
     connection.connect(target.origin);
   }
   function disconnect() {
     connection.stop();
     update({state:"idle",origin:target.origin});
   }
-  $("retry").onclick = () => connect(false);
+  function useTarget(config,now) {
+    const selected=resolveTarget(config,env);
+    const moved=selected.origin!==target.origin;
+    editing=false;
+    prefs=config;
+    target=selected;
+    const stored=save("profile",prefs);
+    if (moved || session.state==="checking") disconnect();
+    if (now) connect();
+    else update(session);
+    if (!stored) toast("无法持久保存，本次页面内有效。");
+    return stored;
+  }
+  for (const id of ["auto","pc","mumu"]) {
+    $("pick-"+id).onclick=()=>useTarget({...prefs,mode:id},false);
+  }
+  $("quick-url").oninput=()=>{
+    editing=true;
+    if (session.state==="checking") disconnect();
+    $("quick-connect").textContent="连接";
+    for (const id of ["auto","pc","mumu"]) $("pick-"+id).setAttribute("aria-current","false");
+  };
+  $("quick-url").onkeydown=e=>{
+    if (e.key==="Escape") {editing=false;update(session);$("quick-url").blur();}
+  };
+  $("quick-form").onsubmit=e=>{
+    e.preventDefault();
+    if (session.state==="checking") {disconnect();return;}
+    if (!editing) {connect();return;}
+    try {
+      const url=originFor($("quick-url").value);
+      const mumu=prefs.mode==="mumu" || (prefs.mode!=="custom" && target.label==="MuMu 宿主机");
+      useTarget(mumu?{...prefs,mode:"mumu",mumu:url}:{...prefs,mode:"custom",custom:url},true);
+    } catch(err) { toast(err.message);$("quick-url").focus(); }
+  };
+  $("retry").onclick = () => { editing=false;connect(); };
   $("detach").onclick = () => { disconnect(); $("mini-tab").click(); };
   function settings() {
-    if ($("app").classList.contains("open")) $("scrim").click();
     modal("连接设置",`
       <div class="stack" id="config">
         <label for="mode">运行环境</label>
@@ -162,15 +204,10 @@
     }
     function apply(now) {
       try {
-        const config = read(), selected = resolveTarget(config,env);
-        const moved = selected.origin!==target.origin;
-        prefs = config;target = selected;
-        const stored = save("profile",prefs);
+        const stored=useTarget(read(),now);
         close();
-        if (moved) disconnect();
-        else if (!now) update(session);
-        if (now) {show("overview");connect(false);}
-        if (!stored || !now) toast(stored?"连接设置已保存":"无法持久保存，本次页面内有效");
+        if (now) show("overview");
+        else if (stored) toast("连接设置已保存");
       } catch (e) { if ($("cfg-error")) $("cfg-error").textContent = e.message; }
     }
     $("config").oninput = preview;
@@ -179,6 +216,7 @@
     preview();
   }
   $("connection").onclick = $("settings").onclick = $("edit-host").onclick = settings;
-  if (!miniOnly && prefs.auto!==false) connect(true);
+  if (!miniOnly && prefs.auto!==false) connect(false);
   else disconnect();
+  if (new URLSearchParams(location.search).get("mode")==="full") show("overview");
 })();
