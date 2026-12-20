@@ -37,9 +37,11 @@
       edited = true;
       ping = request(httpURL(address).href,{timeout:5000,max:65536});
       const r = await ping.promise;
+      WB.record("HTTP Ping","HTTP "+r.status+" · 收到响应头 "+r.firstByte+" ms · 总计 "+r.ms+" ms",r.ok,r.ms);
       samples.unshift([time,"HTTP "+r.status,r.firstByte+" ms",r.ms+" ms"]);
       $("ping-status").textContent = "收到 HTTP 响应"+(r.truncated?"，已截断":"");
     } catch (error) {
+      WB.record("HTTP Ping",error.message,false);
       samples.unshift([time,error.message.includes("取消")?"已取消":"未完成","—","—"]);
       $("ping-status").textContent = error.message;
     } finally {
@@ -52,7 +54,7 @@
     }
   };
 
-  const transforms = {
+  const transforms = WB.transforms = {
     "JSON 格式化": s => JSON.stringify(JSON.parse(s),null,2),
     "JSON 压缩": s => JSON.stringify(JSON.parse(s)),
     "URL 编码": encodeURIComponent, "URL 解码": decodeURIComponent,
@@ -89,7 +91,11 @@
   $("convert").onclick = async () => {
     $("codec-error").textContent = "";
     $("convert").disabled = true;
-    try { $("codec-result").value = await transforms[$("transform").value]($("codec-input").value); }
+    try {
+      const key = $("transform").value;
+      $("codec-result").value = await transforms[key]($("codec-input").value);
+      WB.record(key,$("codec-result").value);
+    }
     catch (err) { $("codec-result").value = ""; $("codec-error").textContent = "转换失败 · "+err.message; }
     finally { $("convert").disabled = false; }
   };
@@ -111,7 +117,7 @@
   let report = ["localStorage","IndexedDB","OPFS","WebCrypto","WebAssembly"].map(x=>[x,"待检查","—"]);
   table($("support"),caps);
   table($("smoke-report"),report);
-  $("run-smoke").onclick = async () => {
+  WB.selfCheck = async () => {
     $("run-smoke").disabled = true;
     $("smoke-status").textContent = "正在检查…";
     try {
@@ -119,8 +125,13 @@
       report = rows.map(r=>[r.name,r.status,r.reason||"—"]);
       table($("smoke-report"),report);
       $("smoke-status").textContent = rows.filter(r=>r.status==="通过").length+" / "+rows.length+" 通过";
-    } catch (err) { $("smoke-status").textContent = err.message; }
+      return rows;
+    } catch (err) { $("smoke-status").textContent = err.message;throw err; }
     finally { $("run-smoke").disabled = false; }
+  };
+  $("run-smoke").onclick = async () => {
+    try {await WB.selfCheck();WB.record("环境自检",report.map(r=>r.join("  ")).join("\n"));}
+    catch (err) {WB.record("环境自检",err.message,false);}
   };
   $("copy-report").onclick = () => copy(JSON.stringify({tests:report,support:caps},null,2));
 })();

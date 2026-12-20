@@ -48,17 +48,17 @@ SOFTWARE.
 <html lang="zh-CN"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%235354df'/%3E%3Cpath d='M6.5 22v-6.5a6 6 0 0 1 12 0V22M13.5 22v-6.5a6 6 0 0 1 12 0V22' stroke='white' fill='none' stroke-width='2.7' stroke-linecap='round'/%3E%3C/svg%3E">
-<title>Web Bridge · Browser Mini</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232563eb'/%3E%3Cpath d='M6.5 22v-6.5a6 6 0 0 1 12 0V22M13.5 22v-6.5a6 6 0 0 1 12 0V22' stroke='white' fill='none' stroke-width='2.7' stroke-linecap='round'/%3E%3C/svg%3E">
+<title>Web Bridge · 工作台</title>
 <style>
 /* Web Bridge. Layout, controls, then the individual tools. */
 body { margin:0 }
 #app {
-  --paper:#fff; --side:#f7f8fb; --hover:#f0f1f6; --line:#e3e5ed; --edge:#d6dae5;
-  --ink:#1b2031; --fg:#40485b; --sub:#697286; --faint:#8991a3;
-  --accent:#5253d8; --pressed:#4142bb; --tint:#eaebff; --ok:#13835e; --bad:#ba3f3f;
-  --rail:222px; --pad:clamp(24px,3.1vw,54px); --mono:"SFMono-Regular",Consolas,"Liberation Mono",monospace;
-  display:grid; grid-template-columns:var(--rail) minmax(0,1fr); grid-template-rows:62px minmax(0,1fr) 31px;
+  --paper:#fff; --side:#f8fafc; --hover:#f0f1f6; --line:#e2e8f0; --edge:#cbd5e1;
+  --ink:#0f172a; --fg:#334155; --sub:#64748b; --faint:#8991a3;
+  --accent:#2563eb; --pressed:#1d4ed8; --tint:#eff6ff; --ok:#13835e; --bad:#ba3f3f;
+  --rail:64px; --pad:20px; --dock:36vw; --mono:"SFMono-Regular",Consolas,"Liberation Mono",monospace;
+  display:grid; grid-template-columns:var(--rail) minmax(0,1fr) 5px var(--dock); grid-template-rows:52px minmax(0,1fr) 26px;overflow:hidden;
   height:100vh; height:100dvh; background:var(--paper); color:var(--fg);
   font:14px/1.55 "Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif; text-align:left;
 }
@@ -71,7 +71,7 @@ body { margin:0 }
 #app [hidden] {display:none!important}
 #app :is(h1,h2,h3,p,pre) {margin:0}
 #app h1,#app h2 {color:var(--ink);font-weight:600;line-height:1.4}
-#app h1 {font-size:22px;letter-spacing:-.45px}
+#app h1 {font-size:18px;letter-spacing:-.45px}
 #app h2 {font-size:16px}
 #app h3 {font-size:12px;font-weight:500;line-height:18px;color:var(--sub);padding:0 13px 9px}
 #app small,#app p,#app .muted {font-size:13px;color:var(--sub);overflow-wrap:anywhere}
@@ -96,7 +96,7 @@ body { margin:0 }
 #app :is(button, [tabindex]):focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
 #app textarea,#app pre.code {height:auto;border:1px solid var(--edge);border-radius:7px;line-height:1.7;padding:14px;resize:vertical;width:100%;overflow:auto}
 #app pre.code {white-space:pre-wrap;overflow-wrap:anywhere;resize:none;background:var(--side);border-color:var(--line)}
-#app input[type=checkbox] {accent-color:#5556de;width:15px;height:15px;cursor:pointer;justify-self:center;padding:0}
+#app input[type=checkbox] {accent-color:#2563eb;width:15px;height:15px;cursor:pointer;justify-self:center;padding:0}
 #app button {display:inline-flex;align-items:center;justify-content:center;gap:7px;cursor:pointer;white-space:nowrap;font-size:13px;font-weight:500;transition:background-color .12s,color .12s}
 #app button:hover {background:var(--hover);color:var(--ink)}
 #app button:disabled {cursor:default;opacity:.5}
@@ -104,7 +104,7 @@ body { margin:0 }
 #app .bare {padding:0 9px;color:var(--sub)}
 #app .bare:hover,#app aside button:hover {background:var(--hover);color:var(--ink)}
 #app .square {width:33px;height:33px;flex:none; padding:0}
-#app .primary {border:0;background:#5354d9;color:#fff;padding:0 18px}
+#app .primary {border:0;background:#2563eb;color:#fff;padding:0 18px}
 #app .primary:hover {background:var(--pressed);color:white}
 #app button[aria-current=true] {color:var(--accent)}
 #app .box {border-radius:9px;border:1px solid var(--line);overflow:auto;flex-shrink:0}
@@ -113,51 +113,150 @@ body { margin:0 }
 #app th {font-weight:500;color:var(--sub);background:var(--side)}
 #app tbody tr:last-child td {border:0}
 #app .box p {padding:18px}
+/* V4 desktop proportions: a single connection bar, tool rail and resizable terminal. */
 #app header,#app footer {grid-column:1/-1;display:flex;align-items:center}
-#app header {border-bottom:1px solid var(--line)}
-#app .brand {
-  flex-shrink:0;display:flex;align-items:center;gap:10px;height:100%;padding-left:23px;width:var(--rail);
-  color:var(--ink);font-size:18px;font-weight:650;letter-spacing:-.6px;border-right:1px solid var(--line)
-}
-#app .head-start {padding-left:18px;gap:20px;height:100%}
-#app nav,#app .tabs {display:flex;align-items:center;gap:28px}
-#app nav {height:100%}
-#app nav button,#app .tabs button:not(.bare) {position:relative;height:100%;font-size:14px;border-radius:0;color:var(--sub);padding:0 1px;gap:8px}
-#app nav button:hover,#app .tabs button:not(.bare):hover {color:var(--ink)}
-#app nav button[aria-current=true],#app .tabs button[aria-current=true] {color:var(--accent);font-weight:600}
-#app nav button[aria-current=true]::after,#app .tabs button[aria-current=true]::after {content:"";position:absolute;bottom:-1px;left:0;right:0;background:var(--accent);height:2px}
-#app .head-end {margin-left:auto;gap:14px;padding-right:24px}
-#app .dot {width:7px;height:7px;border-radius:50%;background:var(--faint)}
-#app[data-state=ready] .dot {background:#1ba97a}
-#app[data-state=checking] .dot {background:#e6a340}
-#app #connection {gap:8px;font-weight:400}
-#app aside {display:flex;flex-direction:column;background:var(--side);border-right:1px solid var(--line);overflow:auto}
-#app .nav-list {padding:26px 12px;flex:1}
-#app .nav-list section+section {margin-top:29px}
-#app .nav-list button {justify-content:flex-start;width:100%;padding:0 13px;gap:12px;font-size:14px;height:40px;margin-bottom:3px;font-weight:400}
-#app .nav-list button:not([aria-current=true]) svg {color:var(--sub)}
-#app .nav-list button[aria-current=true],#app #file-list button[aria-current=true] {background:var(--tint);font-weight:600}
-#app .host {gap:10px;text-align:left;margin:16px 12px;padding:12px 9px;height:auto;justify-content:flex-start}
-#app .machine {display:grid;place-items:center;color:var(--sub);background:var(--paper);width:33px;height:33px;border-radius:8px;border:1px solid var(--line)}
-#app .host span:nth-child(2) {flex:1;min-width:0}
-#app .host strong {font-size:13px;color:var(--fg);font-weight:500}
-#app .host small {display:block;margin-top:1px;font:12px/1.5 var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#app .host>svg {color:var(--sub)}
-#app footer {height:100%;border-top:1px solid var(--line);color:var(--sub);padding:0 21px;gap:13px;font-size:12px;background:var(--side)}
-#app footer span {display:inline-flex;gap:6px;align-items:center}
-#app footer .mono,#app #stage {font:12px var(--mono)}
-#app footer #store-label {font-size:12px}
-#app footer .vline {height:12px}
-#app.compact {grid-template-columns:0 minmax(0,1fr)}
-#app.compact aside {display:none}
-#app main {grid-column:2;min-width:0;height:100%}
-#app .page {display:flex;flex-direction:column;gap:20px;overflow:auto;height:100%;padding:28px var(--pad);max-width:1480px;margin:auto}
+#app header {grid-row:1;gap:22px;background:#0f172a;border-bottom:1px solid #25324a;padding:0 14px;color:#e2e8f0}
+#app .brand {display:flex;align-items:center;gap:9px;font:650 15px "Segoe UI",sans-serif;letter-spacing:-.25px;color:white;white-space:nowrap}
+#app .brand b {width:29px;height:29px;display:grid;place-items:center;border-radius:7px;font-size:12px;letter-spacing:0;background:linear-gradient(135deg,#397afa,#06b6d4)}
+#app .head-end {margin-left:auto;gap:6px}
+#app .targets,#app #quick-form {gap:7px}
+#app .mode-strip {gap:3px;background:#0b1220;padding:2px;border-radius:7px}
+#app header button,#app #dock button:not(.primary) {height:30px;padding:0 10px;gap:6px;border:1px solid #334155;border-radius:6px;background:#1e293b;color:#d2dcee;font-size:12px;font-weight:500}
+#app header button.square,#app #dock button.square {padding:0;width:30px}
+#app header .square svg,#app #dock .square svg {width:15px}
+#app .mode-strip button,#app #dock .term-head button:not(.primary) {border-color:transparent;background:transparent;height:27px;padding:0 9px}
+#app header button:hover,#app #dock button:not(.primary):hover {background:#334155;color:white}
+#app .mode-strip button[aria-current=true],#app #quick-connect {background:#2563eb;color:white}
+#app #quick-connect:hover {background:#1d4ed8}
+#app #quick-url {height:30px;padding:0 9px;font-size:12px;color:#f1f5f9;border-color:#334155;background:#1e293b;width:clamp(195px,20vw,325px)}
+#app #quick-url:focus {box-shadow:none;border-color:#60a5fa}
+#app #connection {border-radius:15px;gap:7px;margin-right:5px}
+#app .dot,#app .led {width:7px;height:7px;border-radius:50%;background:#94a3b8}
+#app[data-state=ready] .dot,#app .led {background:#34d399}
+#app[data-state=ready] #connection {background:#0f322f;color:#6ee7b7;border-color:#226251}
+#app[data-state=checking] .dot,#app #dock.running .led {background:#fbbf24}
+#app #rail {grid-column:1;grid-row:2;display:flex;flex-direction:column;align-items:center;gap:6px;padding:11px 4px;background:#0f172a;overflow-y:auto;scrollbar-width:none}
+#app #rail button {display:flex;flex-direction:column;flex:none;gap:4px;width:54px;height:56px;color:#a4b3c8;font-size:11.5px;font-weight:500;border:1px solid transparent;padding:0}
+#app #rail button:hover {background:#1e293b;color:#f8fafc}
+#app #rail button[aria-current=true] {background:#182e55;color:#9fcaff;border-color:#285494}
+#app #rail svg {width:19px;height:19px}
+#app main {grid-column:2;grid-row:2;height:100%;display:flex;flex-direction:column;min-width:0;container:workspace / inline-size}
+#app #sections {border-bottom:1px solid var(--line);padding:7px 13px;gap:4px;overflow-x:auto;scrollbar-width:thin;flex:none;background:var(--side)}
+#app #sections button {border:0;height:30px;background:transparent;color:var(--sub);font-size:12px;padding:0 9px;flex:none}
+#app #sections svg {width:15px}
+#app #sections button:hover {background:var(--hover)}
+#app #sections button[aria-current=true] {color:var(--accent);background:var(--tint)}
+#app .page {display:flex;flex-direction:column;gap:16px;overflow:auto;min-height:0;flex:1;padding:18px var(--pad);max-width:1600px;width:100%;margin:auto}
 #app .page>* {flex-shrink:0}
-#app .title-row {min-height:37px}
-#app .title-row button {height:34px}
+#app .title-row {min-height:34px}
+#app .title-row button {height:32px}
 #app .title-row button svg {width:16px}
+#app #file-list button[aria-current=true] {background:var(--tint);font-weight:600}
+#app footer {grid-row:3;height:100%;border-top:1px solid #26334a;color:#a7b5cb;padding:0 14px;gap:12px;font-size:11.5px;background:#111b2d}
+#app footer span {display:inline-flex;gap:5px;align-items:center}
+#app footer .mono,#app #stage {font:11.5px var(--mono)}
+#app #host-address {display:block;max-width:35vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#app footer .vline {height:12px;background:#344058}
+#app .mobile-tabs {display:none}
+#app .tabs {display:flex;align-items:center;gap:24px}
+#app .tabs button:not(.bare) {position:relative;height:100%;border-radius:0;color:var(--sub);padding:0 1px;gap:8px}
+#app .tabs button:not(.bare):hover {color:var(--ink)}
+#app .tabs button[aria-current=true] {color:var(--accent);font-weight:600}
+#app .tabs button[aria-current=true]::after {content:"";position:absolute;bottom:-1px;left:0;right:0;background:var(--accent);height:2px}
+
+/* Commands */
+#app #page-commands {padding:0;gap:0;overflow:hidden;max-width:none}
+#app .cmd-head {padding:13px 15px 11px;gap:10px;border-bottom:1px solid var(--line)}
+#app .cmd-head button {font-size:12.5px;height:33px;padding:0 12px;gap:5px}
+#app .cmd-head button svg {width:15px}
+#app .cmd-search {border-radius:7px;border:1px solid var(--edge);padding:0 9px;background:var(--side);color:var(--sub);gap:7px}
+#app .cmd-search:focus-within {border-color:var(--accent)}
+#app #cmd-search {background:transparent;border:0;box-shadow:none;height:33px;padding:0;font-size:13px;color:var(--fg)}
+#app .cmd-search kbd {white-space:nowrap;font-size:11px;background:var(--paper)}
+#app #cmd-groups {gap:6px;overflow:auto;scrollbar-width:none}
+#app #cmd-groups button {height:27px;flex:none;border-radius:15px;background:var(--side);font-size:12px;color:var(--sub);padding:0 12px;border-color:var(--line)}
+#app #cmd-groups button:hover {border-color:var(--accent);color:var(--accent)}
+#app #cmd-groups button[aria-current=true] {background:var(--ink);color:var(--paper);border-color:var(--ink)}
+#app .cmd-split {display:grid;grid-template-columns:minmax(210px,38%) minmax(0,1fr);overflow:hidden}
+#app #cmd-list {overflow-y:auto;padding:9px;border-right:1px solid var(--line);background:var(--side);scrollbar-width:thin}
+#app #cmd-list>p {padding:15px;text-align:center}
+#app #cmd-empty {text-align:center;padding-top:26px}
+#app .cmd-row {margin-bottom:5px;gap:0;border:1px solid transparent;border-radius:8px;background:var(--paper);padding:0 3px 0 0}
+#app .cmd-row:hover {border-color:var(--edge)}
+#app .cmd-row.chosen {border-color:#79aff9;background:var(--tint)}
+#app .cmd-row .cmd-select {height:auto;padding:10px 5px 10px 11px;gap:11px;justify-content:flex-start;text-align:left;background:none;border:0}
+#app .cmd-select svg {color:var(--sub)}
+#app .cmd-select b,#app .cmd-select small {display:block}
+#app .cmd-select b {font-weight:600;font-size:13.5px;color:var(--ink);line-height:19px}
+#app .cmd-select small {font-size:11.5px;margin-top:3px;line-height:17px}
+#app .chosen :is(.cmd-select b,.cmd-select svg) {color:var(--accent)}
+#app .star {color:var(--faint);width:29px}
+#app [aria-pressed=true] svg {fill:#fbbf24;color:#d99311}
+#app #inspector {padding:19px 20px;gap:14px;overflow:auto;min-height:0}
+#app #inspector>* {flex:none}
+#app #inspector h1 {font-size:17px;overflow-wrap:anywhere}
+#app #cmd-desc {margin-top:-9px;font-size:12.5px}
+#app #favorite {font-size:12px;height:30px;padding:0 5px}
+#app #favorite svg {width:15px}
+#app .tag {display:inline-flex;padding:3px 8px;border-radius:5px;font-size:11.5px;background:var(--tint);color:var(--accent);font-weight:550}
+#app #scope {background:#dcfce7;color:#08684c}
+#app[data-theme=dark] #scope {color:#6ee7b7;background:#113e34}
+#app #fields {background:var(--side);border:1px solid var(--line);border-radius:8px;padding:14px;gap:13px}
+#app #fields label {font-size:12px;font-weight:550;gap:6px}
+#app #fields :is(input,select,textarea) {font-size:13px;font-weight:400;color:var(--ink)}
+#app #fields :is(input,select) {height:34px;padding:0 10px}
+#app #preview-label {font-size:12px}
+#app #preview-label button,#app #cmd-links button {padding:0 4px;height:26px;font-size:12px}
+#app #preview-label svg {width:14px}
+#app #cmd-preview {margin-top:-9px;background:#111b2d;color:#c2e3ff;border:0;font-size:12.5px;padding:13px;max-height:220px}
+#app #cmd-preview.bad {color:#fda4af}
+#app #cmd-actions {gap:7px;position:sticky;bottom:0;z-index:1;background:var(--paper);box-shadow:0 7px 0 7px var(--paper);padding-block:5px}
+#app #cmd-actions button {font-size:12.5px;padding:0 11px;height:34px}
+#app #cmd-actions svg {width:15px}
+#app #cmd-links {margin-top:-4px}
+#app #advanced {color:var(--accent)}
+#app .primary small {font-size:11px;color:#dbeafe;white-space:nowrap}
+#app .editor-form input {display:block;width:100%;margin-top:5px}
+#app .editor-form textarea {margin-top:5px}
+#app #back-list {display:none}
+
+/* Terminal */
+#app #dock-divider {grid-column:3;grid-row:2;cursor:col-resize;background:var(--line);touch-action:none}
+#app #dock-divider:hover {background:#60a5fa}
+#app #dock {display:flex;grid-column:4;grid-row:2;flex-direction:column;background:#0b1220;color:#e2e8f0;min-width:0;overflow:hidden}
+#app.dock-hidden {grid-template-columns:var(--rail) minmax(0,1fr) 0 0}
+#app.dock-hidden :is(#dock,#dock-divider) {display:none}
+#app .term-head {gap:4px;padding:10px 12px;border-bottom:1px solid #243149;background:#151f32}
+#app .term-head strong {display:flex;align-items:center;gap:7px;font-size:13px;font-weight:550}
+#app #dock .term-head button[aria-current=true] {border-color:#3d5881;background:#233854;color:#cadeff}
+#app #dock .term-head button.square {padding:0;width:26px}
+#app .term-bar {background:#101a2d;gap:7px;border-bottom:1px solid #1e293b;padding:6px 15px;font:12px/18px var(--mono);color:#a2b4cf}
+#app #out,#app #past {overflow:auto;padding:0 16px;scrollbar-color:#35445e transparent;color:#e2e8f0;user-select:text}
+#app .line {padding:16px 0;border-bottom:1px solid #1e293b}
+#app .line:last-child {border-bottom:0}
+#app .line pre {font:13px/1.85 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;color:#c6d5e9}
+#app .result-meta {margin-bottom:9px;color:#8c9fb9;font:11.5px/1.6 var(--mono)}
+#app .result-meta b {font:550 13px/1.5 system-ui;color:#88baff;overflow-wrap:anywhere}
+#app #dock .ok {color:#6ee7b7}
+#app #dock .err {color:#fda4af}
+#app #shell-form {display:flex;flex-direction:column;gap:9px;padding:12px;background:#151f32;border-top:1px solid #25324a}
+#app #command {background:#0b1220;color:#f8fafc;font:13px/1.6 var(--mono);padding:9px 11px;min-height:60px;max-height:min(180px,30vh);border:1px solid #334155}
+#app #command:focus {border-color:#60a5fa;box-shadow:none}
+#app #shell-form .row {gap:6px;flex-wrap:wrap}
+#app #run-command {height:31px;font-size:12.5px}
+#app #dock #stop {color:#fda4af;border-color:#933247}
+#app #dock .log-entry,#app .log-entry {background:transparent;border:0;border-bottom:1px solid var(--line);border-radius:0;width:100%;font-size:12px;height:43px;margin:0;text-align:left}
+#app #dock .log-entry {border-color:#1e293b}
+#app #dock .log-entry:hover {background:#152238}
+#app #past p {padding:20px;color:#91a4bf}
+#app .log-entry:hover {background:var(--side)}
+#app .log-entry .ok {color:var(--ok)}
+#app .log-entry .err {color:var(--bad)}
+#app #entries p {text-align:center;padding:36px}
+#app #entries {max-height:75vh;overflow-y:auto}
+
 #app #page-http {gap:0;overflow-x:hidden}
-#app #page-http .title-row {margin-bottom:23px}
+#app #page-http .title-row {margin-bottom:16px}
 #app .request-line {gap:12px}
 #app .address {height:46px;gap:0;padding-right:5px;border:1px solid var(--edge);border-radius:9px;box-shadow:0 1px 3px #16276708}
 #app .address:focus-within {border-color:var(--accent);box-shadow:0 0 0 3px var(--tint)}
@@ -215,17 +314,169 @@ body { margin:0 }
 #app #file-list button {display:block;text-align:left;width:100%}
 #app .workspace>div {min-height:0}
 #app #document {resize:none}
-#app .terminal {border-radius:10px;color:#ebeefa;background:#1a1d28;padding:20px;min-height:260px;font:14px/1.7 var(--mono)}
-#app #out {white-space:pre-wrap;overflow:auto;overflow-wrap:anywhere;margin:0;font-family:inherit}
-#app #shell-form {border-top:1px solid #363849;padding-top:10px;color:#a5b1ff}
-#app #command {background:transparent;border:0;box-shadow:none;color:#fff;padding-left:0}
-#app #shell-form button {background:#313643;border-color:#414755;color:#fff}
-#app .terminal>.row:first-child {font-size:12px;color:#acb4d0;border-bottom:1px solid #363849;padding-bottom:12px}
-#app .terminal strong {color:#91e7c4;letter-spacing:1px}
-#app #cwd {color:#b9baff}
-#app .shell-presets {gap:6px}
-#app .shell-presets button {font-size:12px;height:32px;padding-inline:10px}
-#app :is(#page-ports,#page-uri,#page-console) {gap:16px}
+#app .server-top {padding:8px 0}
+#app #service-desc {margin-top:6px}
+#app #details td:first-child {width:30%;color:var(--sub);background:var(--side)}
+#app :is(#features,#start-help) h2 {margin:14px 0}
+#app :is(#features,#start-help) pre {margin:12px 0}
+#app #features>div {margin-bottom:30px}
+#app #shade {position:fixed;inset:0;background:#12162852;z-index:5}
+#app #shade {display:grid;place-items:center;padding:16px;z-index:10}
+#app .dialog {max-height:90vh;overflow:auto;width:min(475px,100%);border-radius:14px;padding:20px 24px 24px;background:var(--paper);box-shadow:0 18px 80px #1a20452b}
+#app #dialog-body {margin-top:14px}
+#app #dialog-body>p,#app #dialog-body>textarea {margin-bottom:16px}
+#app #config {gap:13px}
+#app #config input.mono {display:block;margin-top:6px;width:100%}
+#app #config small {line-height:1.7}
+#app #preview-target {padding:10px 12px;background:var(--side);border-radius:6px;color:var(--fg)}
+#app #recent {margin:0 0 20px;gap:5px}
+#app #recent span {text-align:left}
+#app #toast {position:fixed;bottom:50px;left:50%;transform:translateX(-50%);max-width:90%;width:max-content;padding:10px 16px;background:var(--ink);color:var(--paper);font-size:13px;border-radius:8px;z-index:12}
+@media (max-height:700px) {
+  #app .page {padding-top:16px;padding-bottom:16px}
+  #app #page-http .title-row {margin-bottom:12px}
+  #app .req-editor {margin-top:6px;height:var(--req-height,176px)}
+  #app .plane {height:62px}
+  #app .empty {padding-bottom:8px}
+}
+@container workspace (max-width:760px) {
+  #app .page {padding-block:18px;gap:16px}
+  #app h1 {font-size:20px}
+  #app #page-http .title-row {margin-bottom:15px}
+  #app .request-line {gap:7px}
+  #app .method {width:75px;font-size:12px}
+  #app .method select {padding:0 8px}
+  #app .method svg {margin-right:7px}
+  #app #url {padding:0 8px;font-size:13px}
+  #app #send {width:78px;gap:5px}
+  #app .address,#app #send {height:42px}
+  #app #clear-url {display:none}
+  #app .tabs {gap:15px;height:42px}
+  #app .compact-action {padding:0 7px}
+  #app .kv-head,#app .kv-row {grid-template-columns:34px minmax(0,4fr) minmax(0,5fr) 34px}
+  #app .pair {grid-template-columns:1fr;grid-template-rows:1fr 1fr;min-height:380px}
+  #app .pair label {min-height:0}
+  #app .workspace {grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr);min-height:380px}
+  #app #file-list {max-height:88px}
+  #app #file-list:has(p) {display:none}
+  #app .editor small {font-size:11px}
+  #app td,#app th {padding:10px 8px;font-size:12px}
+  #app #metrics {gap:6px;font-size:11px}
+  #app #body-hint {font-size:11px}
+  #app #ping-form {gap:6px}
+}
+@container workspace (max-width:540px) {
+  #app .compact-action span {display:none}
+  #app #send {width:46px}
+  #app #send span {display:none}
+  #app .tabs {gap:13px}
+  #app .tabs button:not(.bare) {font-size:13px}
+  #app #page-http .title-row {gap:7px}
+  #app .title-row .compact-action {width:34px}
+  #app .req-editor {height:var(--req-height,200px)}
+  #app .page .tool-row {gap:6px}
+  #app .plane {height:74px}
+}
+@media (max-width:960px) {
+  #app,#app.dock-hidden {
+    --rail:54px;--pad:15px;
+    grid-template-columns:var(--rail) minmax(0,1fr);
+    grid-template-rows:48px 38px minmax(0,1fr) 25px
+  }
+  #app .mobile-tabs {grid-column:1/-1;grid-row:2;display:flex;background:#151f32;gap:5px;align-items:center;padding:4px 10px}
+  #app .mobile-tabs button {height:29px;border:0;background:transparent;color:#b8c6db;font-size:12.5px}
+  #app .mobile-tabs button[aria-current=true] {background:#2563eb;color:white}
+  #app .mobile-tabs svg {width:15px}
+  #app #rail,#app main {grid-row:3}
+  #app #rail button {width:46px;font-size:10.5px;height:51px}
+  #app #rail {padding:8px 3px;gap:4px}
+  #app footer {grid-row:4;padding:0 10px;gap:8px}
+  #app #toggle-dock,#app #dock-divider,#app #dock,#app #rail #nav-console {display:none}
+  #app.terminal-only :is(#rail,main) {display:none}
+  #app.terminal-only #dock {display:flex;grid-row:3;grid-column:1/-1}
+  #app header {padding:0 10px;gap:11px}
+  #app .brand span {display:none}
+  #app .head-end {gap:4px}
+}
+@media (max-width:760px) {
+  #app,#app.dock-hidden {grid-template-rows:82px 38px minmax(0,1fr) 24px}
+  #app header {display:grid;grid-template-columns:1fr auto;grid-template-rows:40px 36px;gap:0}
+  #app .brand span {display:block;font-size:13px}
+  #app .brand b {width:25px;height:25px}
+  #app .head-end {grid-column:2;grid-row:1}
+  #app .targets {grid-column:1/-1;grid-row:2}
+  #app #quick-form {flex:1}
+  #app #quick-url {flex:1;min-width:0;width:100px}
+  #app header button,#app .mode-strip button {font-size:11.5px;padding:0 7px}
+  #app #connection {margin-right:0}
+  #app #sections {padding:5px 8px}
+  #app #sections button {font-size:12px;padding:0 8px;gap:4px}
+  #app #sections svg {display:none}
+  #app #host-address,#app footer>span:last-child,#app footer>span:nth-last-child(2) {display:none}
+  #app #command {font-size:12.5px}
+  #app #dock .term-head {padding-inline:9px}
+  #app .log-entry {padding-inline:4px;font-size:11px}
+}
+@container workspace (max-width:560px) {
+  #app #cmd-empty {display:none}
+  #app #sections {padding-inline:5px;gap:0}
+  #app #sections button {padding-inline:5px}
+  #app #sections button span {font-size:0}
+  #app #sections button span::after {font-size:12px}
+  #app #nav-http span::after {content:"请求"}
+  #app #nav-ping span::after {content:"Ping"}
+  #app #nav-ports span::after {content:"报告"}
+  #app #nav-uri span::after {content:"协议"}
+  #app #nav-codec span::after {content:"文本"}
+  #app #nav-diagnostics span::after {content:"自检"}
+  #app #nav-overview span::after {content:"服务概览"}
+  #app #nav-lab span::after {content:"响应模拟"}
+  #app .cmd-split {display:flex;flex-direction:column}
+  #app #cmd-list {flex:1;border:0}
+  #app #cmd-actions small {display:none}
+  #app #cmd-actions button {padding:0 8px}
+  #app #fields textarea {height:100px}
+  #app #inspector {padding:12px;flex:1}
+  #app #page-commands:not(.inspecting) #inspector,
+  #app #page-commands.inspecting #cmd-list {display:none}
+  #app #page-commands.inspecting .cmd-head {display:none}
+  #app #back-list {display:inline-flex}
+  #app .cmd-head {padding:10px 9px;gap:7px}
+  #app .cmd-head .row {gap:5px}
+  #app #cmd-search {font-size:12px}
+  #app .cmd-head button {padding:0 8px}
+  #app .cmd-head kbd,#app #cmd-io svg {display:none}
+  #app #cmd-groups button {padding:0 10px}
+  #app #file-list {min-height:0}
+  #app #ping-form {flex-wrap:wrap}
+  #app .server-top .fill {flex-basis:100%}
+}
+@media (max-width:420px) {
+  #app,#app.dock-hidden {--rail:48px;--pad:11px}
+  #app #rail button {width:42px}
+  #app #dock .term-head strong {font-size:12px}
+  #app #dock .term-head strong svg {display:none}
+  #app #shell-form button small {display:none}
+  #app #run-command {padding:0 10px}
+  #app #connection svg {display:none}
+  #app .cmd-head #cmd-new span {display:none}
+  #app #cmd-groups button {padding:0 8px}
+  #app .term-head {gap:1px}
+}
+@media (max-height:480px) {
+  #app #command {height:59px;min-height:40px}
+  #app #shell-form {padding:6px 10px;gap:4px}
+  #app .term-head {padding-block:3px}
+  #app .term-bar {display:none}
+}
+@media (max-height:720px) {
+  #app #inspector {gap:10px;padding-block:12px}
+  #app #fields {padding:10px;gap:9px}
+  #app #fields textarea {height:86px}
+  #app #fields label {gap:4px}
+}
+
+#app :is(#page-ports,#page-uri) {gap:16px}
 #app .catalog-layout {display:grid;grid-template-columns:minmax(0,1.55fr) minmax(280px,1fr);gap:22px}
 #app .catalog-layout .stack {min-width:0}
 #app #uris {flex:1;min-height:154px}
@@ -272,11 +523,11 @@ body { margin:0 }
 #app .grid-foot button {padding:0 9px;height:31px}
 #app .grid-foot .mono {font-size:12px}
 #app #uri-total {font-size:13px;color:var(--sub)}
-@media(max-width:960px){
+@container workspace (max-width:960px){
   #app .catalog-layout {grid-template-columns:minmax(0,1fr);gap:15px}
   #app #catalog-list {height:100px}
 }
-@media(max-width:540px){
+@container workspace (max-width:540px){
   #app .grid-foot small {flex-basis:100%}
   #app .import-head .fill {display:none}
   #app .catalog-layout .row {gap:5px}
@@ -286,95 +537,18 @@ body { margin:0 }
   #app .terminal strong {display:none}
   #app .catalog-layout h2 {min-width:72px}
 }
-#app .server-top {padding:8px 0}
-#app #service-desc {margin-top:6px}
-#app #details td:first-child {width:30%;color:var(--sub);background:var(--side)}
-#app :is(#features,#start-help) h2 {margin:14px 0}
-#app :is(#features,#start-help) pre {margin:12px 0}
-#app #features>div {margin-bottom:30px}
-#app #shade,#app #scrim {position:fixed;inset:0;background:#12162852;z-index:5}
-#app #shade {display:grid;place-items:center;padding:16px;z-index:10}
-#app .dialog {max-height:90vh;overflow:auto;width:min(475px,100%);border-radius:14px;padding:20px 24px 24px;background:var(--paper);box-shadow:0 18px 80px #1a20452b}
-#app #dialog-body {margin-top:14px}
-#app #dialog-body>p,#app #dialog-body>textarea {margin-bottom:16px}
-#app #config {gap:13px}
-#app #config input.mono {display:block;margin-top:6px;width:100%}
-#app #config small {line-height:1.7}
-#app #preview-target {padding:10px 12px;background:var(--side);border-radius:6px;color:var(--fg)}
-#app #recent {margin:0 0 20px;gap:5px}
-#app #recent span {text-align:left}
-#app #toast {position:fixed;bottom:50px;left:50%;transform:translateX(-50%);max-width:90%;width:max-content;padding:10px 16px;background:var(--ink);color:var(--paper);font-size:13px;border-radius:8px;z-index:12}
-@media (max-height:700px) {
-  #app .page {padding-top:16px;padding-bottom:16px}
-  #app #page-http .title-row {margin-bottom:12px}
-  #app .nav-list {padding-top:15px;padding-bottom:5px}
-  #app .nav-list section+section {margin-top:17px}
-  #app .req-editor {margin-top:6px;height:var(--req-height,176px)}
-  #app .plane {height:62px}
-  #app .empty {padding-bottom:8px}
-}
-@media (max-width:1000px) {
-  #app {--rail:190px;--pad:24px}
-  #app .brand {padding-left:18px}
-  #app .head-start {gap:12px;padding-left:12px}
-  #app .head-end {gap:6px;padding-right:14px}
-  #app .nav-list {padding-inline:10px}
-  #app .host {margin-inline:6px}
-  #app nav,#app .tabs {gap:17px}
-}
-@media (max-width:760px) {
-  #app,#app.compact {--pad:17px;grid-template-columns:0 minmax(0,1fr);grid-template-rows:55px minmax(0,1fr) 29px}
-  #app .brand,#app .head-end .vline {display:none}
-  #app aside {display:none}
-  #app.open aside {display:flex;position:fixed;z-index:6;inset:0 auto 0 0;width:min(78vw,255px)}
-  #app .head-end,#app .head-start {padding-inline:6px;gap:6px}
-  #app .page {padding-block:18px;gap:16px}
-  #app h1 {font-size:20px}
-  #app #page-http .title-row {margin-bottom:15px}
-  #app .request-line {gap:7px}
-  #app .method {width:75px;font-size:12px}
-  #app .method select {padding:0 8px}
-  #app .method svg {margin-right:7px}
-  #app #url {padding:0 8px;font-size:13px}
-  #app #send {width:78px;gap:5px}
-  #app .address,#app #send {height:42px}
-  #app #clear-url {display:none}
-  #app .tabs {gap:15px;height:42px}
-  #app .compact-action {padding:0 7px}
-  #app .kv-head,#app .kv-row {grid-template-columns:34px minmax(0,4fr) minmax(0,5fr) 34px}
-  #app .pair {grid-template-columns:1fr;grid-template-rows:1fr 1fr;min-height:380px}
-  #app .pair label {min-height:0}
-  #app .workspace {grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr);min-height:380px}
-  #app #file-list {max-height:88px}
-  #app #file-list:has(p) {display:none}
-  #app .editor small {font-size:11px}
-  #app footer {padding:0 10px;gap:8px}
-  #app td,#app th {padding:10px 8px;font-size:12px}
-  #app #metrics {gap:6px;font-size:11px}
-  #app #body-hint {font-size:11px}
-  #app .nav-list {padding-top:23px}
-  #app #ping-form {gap:6px}
-}
-@media (max-width:540px) {
-  #app nav button svg,#app #connection-label,#app .compact-action span,#app footer .mono,#app footer .vline:last-of-type {display:none}
-  #app #connection {padding:0 4px;gap:3px}
-  #app nav {gap:15px}
-  #app nav button {font-size:13px}
-  #app .head-end {margin-left:auto}
-  #app #send {width:46px}
-  #app #send span {display:none}
-  #app .tabs {gap:13px}
-  #app .tabs button:not(.bare) {font-size:13px}
-  #app #page-http .title-row {gap:7px}
-  #app .title-row .compact-action {width:34px}
-  #app .req-editor {height:var(--req-height,200px)}
-  #app .page .tool-row {gap:6px}
-  #app .plane {height:74px}
-  #app footer>span:last-child,#app footer>span:nth-last-child(2) {display:none}
+
+#app #dock #shell-help {height:21px;background:none;border:0;color:#a3c7ff;padding:0}
+#app #dock #shell-help:hover {color:#fff}
+#app #sections {flex-wrap:wrap}
+@container workspace (max-width:710px) {
+  #app #sections svg {display:none}
+  #app #sections button {padding-inline:6px}
+  #app #sections {gap:2px;padding-inline:6px}
 }
 
 </style></head><body>
-<div id="app" style="font:15px/1.6 system-ui,sans-serif;padding:24px">正在加载 Browser Mini…</div>
+<div id="app" style="font:15px/1.6 system-ui,sans-serif;padding:24px">正在加载工作台…</div>
 <noscript>此工作区需要 JavaScript。未启动任何本地服务。</noscript>
 <script>
 /* Web Bridge Browser Mini: strict L0 runtime.
@@ -731,7 +905,35 @@ window.WBIcons = {
   "Link2": "<path d=\"M9 17H7A5 5 0 0 1 7 7h2\"/><path d=\"M15 7h2a5 5 0 1 1 0 10h-2\"/><line x1=\"8\" x2=\"16\" y1=\"12\" y2=\"12\"/>",
   "FilePlus2": "<path d=\"M11.35 22H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.706.706l3.588 3.588A2.4 2.4 0 0 1 20 8v5.35\"/><path d=\"M14 2v5a1 1 0 0 0 1 1h5\"/><path d=\"M14 19h6\"/><path d=\"M17 16v6\"/>",
   "ArrowLeftRight": "<path d=\"M8 3 4 7l4 4\"/><path d=\"M4 7h16\"/><path d=\"m16 21 4-4-4-4\"/><path d=\"M20 17H4\"/>",
-  "FlaskConical": "<path d=\"M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2\"/><path d=\"M6.453 15h11.094\"/><path d=\"M8.5 2h7\"/>"
+  "FlaskConical": "<path d=\"M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2\"/><path d=\"M6.453 15h11.094\"/><path d=\"M8.5 2h7\"/>",
+  "Wrench": "<path d=\"M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z\"/>",
+  "PanelRight": "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M15 3v18\"/>",
+  "ScrollText": "<path d=\"M15 12h-5\"/><path d=\"M15 8h-5\"/><path d=\"M19 17V5a2 2 0 0 0-2-2H4\"/><path d=\"M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3\"/>",
+  "PanelsTopLeft": "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M3 9h18\"/><path d=\"M9 21V9\"/>",
+  "Zap": "<path d=\"M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z\"/>",
+  "FolderOpen": "<path d=\"m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2\"/>",
+  "Star": "<path d=\"M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z\"/>",
+  "Search": "<path d=\"m21 21-4.34-4.34\"/><circle cx=\"11\" cy=\"11\" r=\"8\"/>",
+  "Play": "<path d=\"M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z\"/>",
+  "ClipboardList": "<rect width=\"8\" height=\"4\" x=\"8\" y=\"2\" rx=\"1\" ry=\"1\"/><path d=\"M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2\"/><path d=\"M12 11h4\"/><path d=\"M12 16h4\"/><path d=\"M8 11h.01\"/><path d=\"M8 16h.01\"/>",
+  "ArrowRightToLine": "<path d=\"M17 12H3\"/><path d=\"m11 18 6-6-6-6\"/><path d=\"M21 5v14\"/>",
+  "SquarePen": "<path d=\"M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7\"/><path d=\"M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z\"/>",
+  "Save": "<path d=\"M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z\"/><path d=\"M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7\"/><path d=\"M7 3v4a1 1 0 0 0 1 1h7\"/>",
+  "Check": "<path d=\"M20 6 9 17l-5-5\"/>",
+  "Minus": "<path d=\"M5 12h14\"/>",
+  "Maximize2": "<path d=\"M15 3h6v6\"/><path d=\"m21 3-7 7\"/><path d=\"m3 21 7-7\"/><path d=\"M9 21H3v-6\"/>",
+  "BookOpen": "<path d=\"M12 7v14\"/><path d=\"M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z\"/>",
+  "Code2": "<path d=\"m18 16 4-4-4-4\"/><path d=\"m6 8-4 4 4 4\"/><path d=\"m14.5 4-5 16\"/>",
+  "LockKeyhole": "<circle cx=\"12\" cy=\"16\" r=\"1\"/><rect x=\"3\" y=\"10\" width=\"18\" height=\"12\" rx=\"2\"/><path d=\"M7 10V7a5 5 0 0 1 10 0v3\"/>",
+  "ShieldCheck": "<path d=\"M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z\"/><path d=\"m9 12 2 2 4-4\"/>",
+  "FileText": "<path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\"/><path d=\"M14 2v5a1 1 0 0 0 1 1h5\"/><path d=\"M10 9H8\"/><path d=\"M16 13H8\"/><path d=\"M16 17H8\"/>",
+  "ArrowLeft": "<path d=\"m12 19-7-7 7-7\"/><path d=\"M19 12H5\"/>",
+  "TriangleAlert": "<path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\"/><path d=\"M12 9v4\"/><path d=\"M12 17h.01\"/>",
+  "Terminal": "<path d=\"M12 19h8\"/><path d=\"m4 17 6-6-6-6\"/>",
+  "CornerDownLeft": "<path d=\"M20 4v7a4 4 0 0 1-4 4H4\"/><path d=\"m9 10-5 5 5 5\"/>",
+  "Keyboard": "<path d=\"M10 8h.01\"/><path d=\"M12 12h.01\"/><path d=\"M14 8h.01\"/><path d=\"M16 12h.01\"/><path d=\"M18 8h.01\"/><path d=\"M6 8h.01\"/><path d=\"M7 16h10\"/><path d=\"M8 12h.01\"/><rect width=\"20\" height=\"16\" x=\"2\" y=\"4\" rx=\"2\"/>",
+  "Filter": "<path d=\"M10 20a1 1 0 0 0 .553.895l2 1A1 1 0 0 0 14 21v-7a2 2 0 0 1 .517-1.341L21.74 4.67A1 1 0 0 0 21 3H3a1 1 0 0 0-.742 1.67l7.225 7.989A2 2 0 0 1 10 14z\"/>",
+  "Download": "<path d=\"M12 15V3\"/><path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\"/><path d=\"m7 10 5 5 5-5\"/>"
 };
 
 </script>
@@ -923,52 +1125,57 @@ window.WBIcons = {
   }
   const root = $("app");
   root.removeAttribute("style");
-  const groups = [
-    ["网络调试",["http","Globe","HTTP 请求"],["ping","Activity","HTTP Ping"],["ports","Server","端口报告"],["uri","Link2","协议实验室"]],
-    ["实用工具",["codec","Braces","文本处理"],["diagnostics","LaptopMinimal","环境自检"]],
-    ["工作空间",["files","Files","文本文件"],["console","SquareTerminal","分析终端"]],
-    ["服务",["overview","Server","服务概览"],["lab","FlaskConical","响应模拟"]]
+  const pages = [
+    ["commands","Zap","命令"],["http","Globe","HTTP 请求"],["ping","Activity","HTTP Ping"],
+    ["ports","Server","端口报告"],["uri","Link2","协议实验室"],["codec","Braces","文本处理"],["diagnostics","LaptopMinimal","环境自检"],
+    ["files","Files","文本文件"],["logs","ScrollText","运行日志"],["overview","Server","服务概览"],["lab","FlaskConical","响应模拟"]
   ];
-  const pages = groups.flatMap(g => g.slice(1));
-  const tab = (id,img,title) => `<button id="${id}" type="button">${icon(img,17)}<span>${title}</span></button>`;
+  const tools = ["http","ping","ports","uri","codec","diagnostics"];
+  const service = ["overview","lab"];
+  const item = (id, name, title, hint=title) =>
+    `<button id="${id}" type="button" title="${hint}">${icon(name,18)}<span>${title}</span></button>`;
   root.innerHTML = `
     <header>
-      <div class="brand">
-        <svg viewBox="0 0 32 32" width="31" height="31" aria-hidden="true">
-          <rect width="32" height="32" rx="8" fill="#5354df"/>
-          <path d="M6.5 22v-6.5a6 6 0 0 1 12 0V22M13.5 22v-6.5a6 6 0 0 1 12 0V22" fill="none" stroke="white" stroke-width="2.7" stroke-linecap="round"/>
-        </svg>Web Bridge
-      </div>
-      <div class="row head-start">
-        ${button("nav-trigger","PanelLeft","切换侧边栏","square bare")}
-        <nav aria-label="视图">${tab("mini-tab","Cable","浏览器工具箱")}${tab("full-tab","Server","服务工作台")}</nav>
+      <div class="brand"><b>WB</b><span>Web Bridge</span></div>
+      <div class="targets row">
+        <div class="mode-strip row"><button id="pick-auto">自动</button><button id="pick-pc">本机</button><button id="pick-mumu">MuMu</button></div>
+        <form class="row" id="quick-form">
+          <input id="quick-url" aria-label="服务地址" spellcheck="false" autocomplete="off" class="mono">
+          <button id="quick-connect" class="primary">连接</button>
+        </form>
       </div>
       <div class="head-end row">
-        <button id="connection" class="bare"><i class="dot"></i><span id="connection-label" aria-live="polite">仅浏览器</span>${icon("ChevronDown",15)}</button>
-        <span class="vline"></span>
-        ${button("theme","Moon","深色模式","square bare")}
+        <button id="connection" title="连接设置"><i class="dot"></i><span id="connection-label" aria-live="polite">仅浏览器</span>${icon("ChevronDown",14)}</button>
+        ${button("settings","Settings2","连接设置","square")}
+        ${button("theme","Moon","深色模式","square")}
+        ${button("toggle-dock","PanelRight","切换终端","square")}
       </div>
     </header>
-    <div id="scrim" hidden></div>
-    <aside id="sidebar">
-      <div class="nav-list">${groups.map(([title,...items],i) => `
-        <section data-side="${i===3?"full":"mini"}">
-          <h3>${title}</h3>
-          ${items.map(([id,img,label])=>tab("nav-"+id,img,label)).join("")}
-        </section>`).join("")}
-      </div>
-      <button class="host" id="settings">
-        <span class="machine">${icon("Monitor",19)}</span>
-        <span><strong id="host-title">连接设置</strong><small id="host-address"></small></span>
-        ${icon("Settings2",17)}
-      </button>
-    </aside>
-    <main id="content">${pages.map(([id])=>`<section id="page-${id}" class="page" hidden></section>`).join("")}</main>
+    <div class="mobile-tabs">
+      ${item("to-work","PanelsTopLeft","工作区")}
+      ${item("to-terminal","SquareTerminal","终端")}
+    </div>
+    <nav id="rail" aria-label="工作区">
+      ${item("nav-commands","Zap","命令","命令模板 · Ctrl+K")}
+      ${item("mini-tab","Wrench","工具箱","浏览器工具箱")}
+      ${item("nav-files","FolderOpen","文件")}
+      ${item("nav-logs","ScrollText","日志")}
+      ${item("full-tab","Server","服务","服务工作台")}
+      <div class="fill"></div>
+      ${item("nav-console","SquareTerminal","终端","切换终端")}
+    </nav>
+    <main id="content">
+      <div id="sections" class="row">${pages.filter(([id])=>tools.includes(id)||service.includes(id))
+          .map(([id,img,title])=>item("nav-"+id,img,title)).join("")}</div>
+      ${pages.map(([id])=>`<section id="page-${id}" class="page" hidden></section>`).join("")}
+    </main>
+    <div id="dock-divider" tabindex="0" role="separator" aria-label="调整终端宽度" aria-orientation="vertical" title="拖动调整终端宽度，双击复位"></div>
+    <aside id="dock" aria-label="浏览器终端"></aside>
     <footer>
       <span id="stage">Stage 0</span><span class="vline"></span>
-      <span id="profile"></span>
+      <span id="profile"></span><span class="mono" id="host-address"></span>
       <span class="fill"></span><span>${icon("Database",13)}<span id="store-label">初始化存储</span></span>
-      <span class="vline"></span><span class="mono">v5.0.0</span>
+      <span class="vline"></span><span class="mono">v5.1.0</span>
     </footer>
     <div id="shade" hidden><section role="dialog" aria-modal="true" aria-labelledby="dialog-title" class="dialog">
       <div class="row"><h2 class="fill" id="dialog-title"></h2>${button("close","X","关闭","square bare")}</div>
@@ -976,40 +1183,75 @@ window.WBIcons = {
     </section></div>
     <div id="toast" role="status" hidden></div>`;
 
-  let mini = "http", full = "overview", current, returnFocus, toastTimer;
-  const narrow = () => matchMedia("(max-width: 760px)").matches;
-  function toggleMenu(open) {
-    if (narrow()) {
-      root.classList.toggle("open",open);
-      $("scrim").hidden = !open;
-    } else {
-      root.classList.toggle("compact",!open);
-    }
-    $("nav-trigger").setAttribute("aria-expanded", String(open));
+  let mini = "http", current, returnFocus, toastTimer;
+  const media = matchMedia("(max-width:960px)");
+  function dock(open, focus=false) {
+    if (media.matches) root.classList.toggle("terminal-only",open);
+    else root.classList.toggle("dock-hidden",!open);
+    $("to-terminal").setAttribute("aria-current",String(open));
+    $("to-work").setAttribute("aria-current",String(!open));
+    for (const key of ["nav-console","toggle-dock"]) $(key).setAttribute("aria-expanded",String(open));
+    if (open && focus) $("command").focus();
   }
-  $("nav-trigger").onclick = () => toggleMenu(narrow() ? !root.classList.contains("open") : root.classList.contains("compact"));
-  $("scrim").onclick = () => toggleMenu(false);
-  window.addEventListener("resize", () => {
-    if (!narrow()) { root.classList.remove("open"); $("scrim").hidden = true; }
-  });
+  const toggle = () => dock(media.matches ? !root.classList.contains("terminal-only") : root.classList.contains("dock-hidden"),true);
+  $("toggle-dock").onclick = $("nav-console").onclick = toggle;
+  $("to-work").onclick = () => dock(false);
+  $("to-terminal").onclick = () => dock(true);
   function show(id) {
-    const service = id === "overview" || id === "lab";
-    if (service) full = id;
-    else mini = id;
+    if (id==="console") {dock(true,true);return;}
+    const selected = pages.find(p=>p[0]===id);
+    if (!selected) return;
+    if (tools.includes(id)) mini = id;
     current = id;
-    root.querySelectorAll("[data-side]").forEach(group => { group.hidden = group.dataset.side !== (service?"full":"mini"); });
-    pages.forEach(([name]) => {
-      $("page-"+name).hidden = name !== id;
-      $("nav-"+name).setAttribute("aria-current", String(name === id));
-    });
-    $("full-tab").setAttribute("aria-current",String(service));
-    $("mini-tab").setAttribute("aria-current",String(!service));
-    if (narrow()) toggleMenu(false);
-    document.title = pages.find(p => p[0]===id)[2] + " · Web Bridge";
+    if (media.matches) dock(false);
+    if (id==="commands") $("page-commands").classList.remove("inspecting");
+    const tabs = tools.includes(id) ? tools : service.includes(id) ? service : [];
+    $("sections").hidden = !tabs.length;
+    for (const [name] of pages) {
+      $("page-"+name).hidden = name!==id;
+      const nav = $("nav-"+name);
+      if (tabs.length && nav.parentNode===$("sections")) nav.hidden = !tabs.includes(name);
+      nav.setAttribute("aria-current",String(name===id));
+    }
+    $("mini-tab").setAttribute("aria-current",String(tabs===tools));
+    $("full-tab").setAttribute("aria-current",String(tabs===service));
+    document.title = selected[2]+" · Web Bridge";
   }
   for (const [id] of pages) $("nav-"+id).onclick = () => show(id);
   $("mini-tab").onclick = () => show(mini);
-  $("full-tab").onclick = () => show(full);
+  $("full-tab").onclick = () => show("overview");
+
+  const divider = $("dock-divider");
+  const width = value => {
+    const size = Math.min(Math.max(320,Math.round(value)),Math.max(320,window.innerWidth-626));
+    root.style.setProperty("--dock",size+"px");
+    divider.setAttribute("aria-valuenow",size);
+    return size;
+  };
+  function relayout() {
+    if (!media.matches) {
+      root.classList.remove("terminal-only");
+      width(load("dockWidth") || innerWidth * 0.36);
+    }
+    dock(media.matches ? root.classList.contains("terminal-only") : !root.classList.contains("dock-hidden"));
+  }
+  window.addEventListener("resize",relayout);
+  divider.onpointerdown = e => {
+    divider.setPointerCapture(e.pointerId);
+    divider.onpointermove = move => width(innerWidth-move.clientX);
+  };
+  divider.onlostpointercapture = () => {
+    divider.onpointermove = null;
+    save("dockWidth",$("dock").offsetWidth);
+  };
+  divider.ondblclick = () => save("dockWidth",width(innerWidth*0.36));
+  divider.onkeydown = e => {
+    if (["ArrowLeft","ArrowRight"].includes(e.key)) {
+      e.preventDefault();
+      save("dockWidth",width($("dock").offsetWidth+(e.key==="ArrowLeft"?24:-24)));
+    }
+  };
+  relayout();
   function page(id, html, actions="") {
     const section = $("page-"+id);
     section.innerHTML = `<div class="title-row row"><h1 class="fill">${pages.find(p => p[0]===id)[2]}</h1>${actions}</div>${html}`;
@@ -1043,7 +1285,7 @@ window.WBIcons = {
       const first = items[0], last = items[items.length-1];
       if (e.shiftKey && document.activeElement===first) {e.preventDefault();last.focus();}
       if (!e.shiftKey && document.activeElement===last) {e.preventDefault();first.focus();}
-    } else if (e.key==="Escape" && narrow()) toggleMenu(false);
+    } else if (e.key==="Escape" && media.matches) dock(false);
   });
   function theme(dark) {
     root.dataset.theme = dark?"dark":"light";
@@ -1073,9 +1315,9 @@ window.WBIcons = {
       target.append(tr);
     }
   }
-  show("http");
-  window.WB = {$, button, icon, page, text, show, load, save, toast, modal, close, copy, table,
-    get current() { return current; }, get busy() { return !$("shade").hidden || root.classList.contains("open"); }};
+  show("commands");
+  window.WB = {$, button, icon, page, text, show, dock, load, save, toast, modal, close, copy, table,
+    get current() { return current; }, get busy() { return !$("shade").hidden; }};
 })();
 
 </script>
@@ -1280,6 +1522,7 @@ window.WBIcons = {
       if (!data.truncated && /^[\s]*[[{]/.test(data.text)) {
         try { data.pretty = JSON.stringify(JSON.parse(data.text),null,2); } catch (_) {}
       }
+      WB.record(verb+" · "+new URL(url).host,"HTTP "+data.status+" · "+data.bytes+" B\n"+(data.pretty||"（无响应体）"),data.ok,data.ms);
       showResult("result");
       $("metrics").replaceChildren(text("b","HTTP "+data.status,data.ok?"good":"bad"),
         text("span",data.ms+" ms"),text("span",data.bytes+" B"+(data.truncated?" · 已截断":"")));
@@ -1288,6 +1531,7 @@ window.WBIcons = {
     } catch (e) {
       if (op && active!==op) return;
       if (op) remember({verb,url,status:e.message==="请求已取消"?"已取消":"失败"});
+      WB.record(verb,e.message,false);
       showResult("feedback", e.message);
     } finally {
       if (op === active || !op) { active = null; sending(false); }
@@ -1296,7 +1540,7 @@ window.WBIcons = {
   $("send").onclick = send;
   $("url").onkeydown = e => {if (e.key==="Enter" && !e.ctrlKey && !e.metaKey) send();};
   document.addEventListener("keydown",e => {
-    if (WB.current==="http" && !WB.busy && (e.ctrlKey||e.metaKey) && e.key==="Enter") {
+    if (!$("dock").contains(e.target) && WB.current==="http" && !WB.busy && (e.ctrlKey||e.metaKey) && e.key==="Enter") {
       e.preventDefault();
       if (!active) send();
     }
@@ -1372,9 +1616,11 @@ window.WBIcons = {
       edited = true;
       ping = request(httpURL(address).href,{timeout:5000,max:65536});
       const r = await ping.promise;
+      WB.record("HTTP Ping","HTTP "+r.status+" · 收到响应头 "+r.firstByte+" ms · 总计 "+r.ms+" ms",r.ok,r.ms);
       samples.unshift([time,"HTTP "+r.status,r.firstByte+" ms",r.ms+" ms"]);
       $("ping-status").textContent = "收到 HTTP 响应"+(r.truncated?"，已截断":"");
     } catch (error) {
+      WB.record("HTTP Ping",error.message,false);
       samples.unshift([time,error.message.includes("取消")?"已取消":"未完成","—","—"]);
       $("ping-status").textContent = error.message;
     } finally {
@@ -1387,7 +1633,7 @@ window.WBIcons = {
     }
   };
 
-  const transforms = {
+  const transforms = WB.transforms = {
     "JSON 格式化": s => JSON.stringify(JSON.parse(s),null,2),
     "JSON 压缩": s => JSON.stringify(JSON.parse(s)),
     "URL 编码": encodeURIComponent, "URL 解码": decodeURIComponent,
@@ -1424,7 +1670,11 @@ window.WBIcons = {
   $("convert").onclick = async () => {
     $("codec-error").textContent = "";
     $("convert").disabled = true;
-    try { $("codec-result").value = await transforms[$("transform").value]($("codec-input").value); }
+    try {
+      const key = $("transform").value;
+      $("codec-result").value = await transforms[key]($("codec-input").value);
+      WB.record(key,$("codec-result").value);
+    }
     catch (err) { $("codec-result").value = ""; $("codec-error").textContent = "转换失败 · "+err.message; }
     finally { $("convert").disabled = false; }
   };
@@ -1446,7 +1696,7 @@ window.WBIcons = {
   let report = ["localStorage","IndexedDB","OPFS","WebCrypto","WebAssembly"].map(x=>[x,"待检查","—"]);
   table($("support"),caps);
   table($("smoke-report"),report);
-  $("run-smoke").onclick = async () => {
+  WB.selfCheck = async () => {
     $("run-smoke").disabled = true;
     $("smoke-status").textContent = "正在检查…";
     try {
@@ -1454,8 +1704,13 @@ window.WBIcons = {
       report = rows.map(r=>[r.name,r.status,r.reason||"—"]);
       table($("smoke-report"),report);
       $("smoke-status").textContent = rows.filter(r=>r.status==="通过").length+" / "+rows.length+" 通过";
-    } catch (err) { $("smoke-status").textContent = err.message; }
+      return rows;
+    } catch (err) { $("smoke-status").textContent = err.message;throw err; }
     finally { $("run-smoke").disabled = false; }
+  };
+  $("run-smoke").onclick = async () => {
+    try {await WB.selfCheck();WB.record("环境自检",report.map(r=>r.join("  ")).join("\n"));}
+    catch (err) {WB.record("环境自检",err.message,false);}
   };
   $("copy-report").onclick = () => copy(JSON.stringify({tests:report,support:caps},null,2));
 })();
@@ -2171,7 +2426,7 @@ window.WBIcons = {
       const c=input[i];
       if(quote) {
         if(c===quote) quote="";
-        else if(c==="\\" && input[i+1]===quote) token+=input[++i];
+        else if(c==="\\" && (input[i+1]===quote || input[i+1]==="\\")) token+=input[++i];
         else token+=c;
       } else if(c==='"'||c==="'") {quote=c;started=true;}
       else if(/\s/.test(c)) push();
@@ -2323,7 +2578,7 @@ window.WBIcons = {
     if(out.length>48000) out=out.slice(0,48000)+"\n… 仅显示前 48000 字符，使用 > 文件名 保存结果";
     return {doc:next,cwd,output:out};
   }
-  g.WBTerminal={run,commands,groups};
+  g.WBTerminal={run,commands,groups,parse};
 })(globalThis);
 
 </script>
@@ -2333,7 +2588,6 @@ window.WBIcons = {
   const { $, page, button, toast, modal, close, text } = WB;
   const core = WBMiniCore;
   let doc = {version:1,files:[]}, adapter, selected = "", saving = false;
-  let commands = [], cursor = 0, cwd = "", draft = "";
   page("files",`
     <div class="workspace fill">
       <div class="file-nav stack">
@@ -2352,16 +2606,6 @@ window.WBIcons = {
     </div>
     <p id="file-note">正在打开浏览器存储…</p>`,
     button("backup","Database","备份与恢复","bare compact-action")+button("create","FilePlus2","新建","compact-action"));
-  page("console",`
-    <div class="row wrap"><p class="fill">分析已导入的数据与浏览器文件。Tab 补全，↑ ↓ 浏览历史，Ctrl+L 清屏。</p>
-    <button id="shell-help">命令参考</button></div>
-    <div class="row wrap shell-presets" id="presets"></div>
-    <div class="terminal stack fill">
-      <div class="row"><strong>WEB BRIDGE</strong><span id="cwd" class="fill ellipsis">/workspace</span>
-        <span>浏览器 · <span id="cmd-count"></span> 条命令</span></div>
-      <pre id="out" class="fill" aria-live="polite">输入 help 查看命令，或点击上方示例填入命令行。&#10;示例   schemes | cut 2 | freq&#10;       ports | cut 5 | freq &gt; services.tsv</pre>
-      <form class="row" id="shell-form"><span>$</span><input id="command" class="mono fill" spellcheck="false" autocomplete="off" aria-label="Mini 命令" placeholder="help" disabled><button>执行</button></form>
-    </div>`,button("copy-shell","Copy","复制输出","bare compact-action")+button("clear-shell","Trash2","清屏","bare compact-action"));
   const find = path => doc.files.find(f=>f.path===path);
   function dirty() {
     const original = find(selected);
@@ -2475,71 +2719,23 @@ window.WBIcons = {
       } catch (err) { toast("无法恢复 · "+err.message); }
     };
   };
-  function print(value) {
-    $("out").textContent = ($("out").textContent+"\n"+value).slice(-65536);
-    $("out").scrollTop = $("out").scrollHeight;
-  }
-  $("clear-shell").onclick = () => { $("out").textContent = ""; };
-  $("copy-shell").onclick = () => WB.copy($("out").textContent);
-  $("cmd-count").textContent=WBTerminal.commands.length;
-  $("shell-help").onclick=async()=>{
-    const result=await WBTerminal.run(doc,"help");
-    modal("命令参考",'<pre class="code" id="cmd-help"></pre>');
-    $("cmd-help").textContent=result.output;
+  let cwd="";
+  WB.completeFile = () => {
+    const prefix=cwd?cwd+"/":"";
+    return doc.files.map(f=>f.path).filter(p=>p.startsWith(prefix)).map(p=>p.slice(prefix.length));
   };
-  for(const [label,line] of [["主机记录","hosts | head 20"],["服务统计","ports | cut 5 | freq"],
-    ["报告变化","ports | grep 变化"],["协议错误","uris | grep 错误"],["协议分类","schemes | cut 2 | freq"],
-    ["文件列表","ls | sort"],["历史记录","history | tail 10"]]) {
-    const b=text("button",label);
-    b.title=line;
-    b.onclick=()=>{ $("command").value=line; $("command").focus(); };
-    $("presets").append(b);
-  }
-  $("command").onkeydown = e => {
-    if(e.isComposing) return;
-    if(e.ctrlKey&&e.key.toLowerCase()==="l") {e.preventDefault();$("clear-shell").click();return;}
-    if(e.key==="Tab"&&!e.shiftKey) {
-      const el=$("command"),s=el.value;
-      if(!s || el.selectionStart!==s.length) return;
-      const word=s.split(/[\s|]/).at(-1),prefix=s.slice(0,s.length-word.length);
-      const root=cwd?cwd+"/":"";
-      const names=prefix.trim()===""||prefix.trim().endsWith("|")?WBTerminal.commands:
-        doc.files.map(f=>f.path).filter(p=>p.startsWith(root)).map(p=>p.slice(root.length));
-      const matches=names.filter(name=>name.startsWith(word));
-      if(!matches.length) return;
-      e.preventDefault();
-      if(matches.length===1) el.value=prefix+(/\s/.test(matches[0])?JSON.stringify(matches[0]):matches[0])+" ";
-      else print(matches.join("  "));
-      return;
+  WB.runMini = async (input,history=[]) => {
+    await WB.storageReady;
+    if (saving) throw new Error("工作区存储正忙，请稍后重试。");
+    const before=doc;
+    const result=await WBTerminal.run(before,input,{cwd,history,reports:WB.reports});
+    if (result.doc!==before) {
+      if (dirty() || saving || doc!==before) throw new Error("文件编辑器有变动，请先保存修改。");
+      if (!await persist(result.doc,selected)) throw new Error("写入失败");
     }
-    if (!["ArrowUp","ArrowDown"].includes(e.key)) return;
-    e.preventDefault();
-    if(cursor===commands.length) draft=$("command").value;
-    cursor = Math.min(commands.length,Math.max(0,cursor+(e.key==="ArrowUp"?-1:1)));
-    $("command").value = commands[cursor] ?? draft;
-  };
-  $("shell-form").onsubmit = async e => {
-    e.preventDefault();
-    const c = $("command").value.trim();
-    if (!c || !adapter || saving || $("command").readOnly) return;
-    commands = commands.concat(c).slice(-50);
-    cursor = commands.length;
-    $("command").value = "";
-    print("$ "+c);
-    $("command").readOnly=true;
-    try {
-      const before=doc;
-      const result=await WBTerminal.run(doc,c,{cwd,history:commands,reports:WB.reports});
-      if (result.clear) { $("out").textContent = "";return; }
-      if (result.doc!==before) {
-        if (dirty() || doc!==before || saving) {print("文件编辑器有变动，请先保存修改。");return;}
-        if (!await persist(result.doc,selected)) {print("写入失败");return;}
-      }
-      cwd=result.cwd;
-      $("cwd").textContent="/workspace"+(cwd?"/"+cwd:"");
-      print(result.output);
-    } catch(err) { print("错误 · "+err.message); }
-    finally { $("command").readOnly=false; }
+    cwd=result.cwd;
+    $("cwd").textContent="/workspace"+(cwd?"/"+cwd:"");
+    return result.output;
   };
 
   async function init() {
@@ -2548,7 +2744,7 @@ window.WBIcons = {
     return {storage,value:content==null ? doc : core.validate(content)};
   }
   let timer;
-  Promise.race([init(),new Promise((_,reject)=>{ timer = setTimeout(reject,3000); })]).then(({storage,value})=>{
+  WB.storageReady = Promise.race([init(),new Promise((_,reject)=>{ timer = setTimeout(reject,3000); })]).then(({storage,value})=>{
     adapter = storage;
     doc = value;
     $("file-note").textContent = "浏览器私有文件 · 单个文件上限 2 MiB，合计 8 MiB。修改文件名后另存为副本。";
@@ -2558,9 +2754,620 @@ window.WBIcons = {
   }).finally(()=>{
     clearTimeout(timer);
     $("store-label").textContent = adapter.name;
-    $("filename").disabled = $("document").disabled = $("command").disabled = false;
+    $("filename").disabled = $("document").disabled = false;
     open(doc.files.length?doc.files[0].path:"");
   });
+})();
+
+</script>
+<script>
+// One declarative catalog for parameter forms, Mini input and JSON import.
+// A template is data. Each command resolves to exactly one known operation.
+(function (g) {
+  "use strict";
+  const groups = ["全部","收藏","环境","网络","文本","文件","自定义"];
+  const field = (label, value="", type="text", options) => ({label,value,type,options});
+  const message = '{"message":"Hello, Web Bridge"}';
+  const address = field("请求地址","/api/health","url");
+  const templates = [
+    ["env","运行环境概览","环境","当前页面、存储和浏览器能力","Monitor",[
+      field("查看范围","all","select",[["all","全部信息"],["page","当前页面"],["storage","存储与计算"]]),
+      field("输出格式","text","select",[["text","纯文本"],["json","JSON"]])
+    ]],
+    ["check","浏览器自检","环境","实际读写测试与计算验证","ShieldCheck",[]],
+    ["get","GET 请求","网络","读取 HTTP 响应与耗时","Globe",[address]],
+    ["post","POST 请求","网络","发送 JSON 请求体","Send",[field("请求地址","/api/echo","url"),field("请求体",message,"area")]],
+    ["head","响应头检查","网络","查看可读的 HTTP Headers","ClipboardList",[address]],
+    ["ping","HTTP Ping","网络","单次请求的首包与总耗时","Activity",[address]],
+    ["uri","协议格式检查","网络","按行解析 URI，不调用外部应用","Link2",[field("URI 列表","https://example.com/docs\nmailto:hello@example.com","area")]],
+    ["json","JSON 格式化","文本","解析并缩进 JSON","Braces",[field("输入文本",message,"area")],"JSON 格式化"],
+    ["base64","Base64 编码","文本","文本转 Base64","Code2",[field("输入文本","Web Bridge","area")],"Base64 编码"],
+    ["unbase64","Base64 解码","文本","还原 UTF-8 文本","Code2",[field("输入文本","V2ViIEJyaWRnZQ==","area")],"Base64 解码"],
+    ["sha256","SHA-256 摘要","文本","计算文本摘要","LockKeyhole",[field("输入文本","Web Bridge","area")],"SHA-256"],
+    ["ls","文件列表","文件","列出浏览器工作区中的文件","FolderOpen",[field("路径前缀（可选）")]],
+    ["cat","查看文件","文件","读取已保存的文本文件","FileText",[field("相对路径","notes.txt")]],
+    ["write","写入文本","文件","在浏览器工作区创建或更新文件","SquarePen",[field("相对路径","notes.txt"),field("内容","Hello","area")]],
+    ["help","命令帮助","环境","可用操作与键盘快捷键","BookOpen",[]]
+  ].map(([id,title,group,desc,icon,fields,transform])=>({id,title,group,desc,icon,fields,transform}));
+  const byName = new Map(templates.map(item=>[item.id,item]));
+  const extra = new Set(g.WBTerminal.commands);
+  const http = new Set(["get","post","head","ping"]);
+  function parse(raw) {
+    if (typeof raw!=="string" || raw.length>131072) throw new Error("命令长度上限为 128 Ki 字符。");
+    const m = /^([a-z0-9]+)(?:[ \t\n]([\s\S]*))?$/i.exec(raw.trimStart());
+    const id = m && m[1].toLowerCase();
+    if (!byName.has(id) && !extra.has(id)) throw new Error("未知命令，输入 help 查看可用操作。");
+    const args = m[2] || "";
+    if (id==="env" && args.trim()) {
+      const words = args.trim().split(/\s+/);
+      if (words.length>2 || !["all","page","storage"].includes(words[0]) ||
+          (words[1] && !["text","json"].includes(words[1]))) {
+        throw new Error("用法  env [all | page | storage] [text | json]");
+      }
+    }
+    if (http.has(id)) {
+      const parts=/^(\S+)(?:\s+([\s\S]*))?$/.exec(args.trim());
+      if (!parts || (id!=="post" && parts[2])) throw new Error("请输入单个 HTTP(S) 地址。");
+      const url=g.WBBridge.httpURL(parts[1]).href;
+      const body=id==="post"?parts[2]||"{}":undefined;
+      if (body) JSON.parse(body);
+      return {id,url,body,definition:byName.get(id)};
+    }
+    if (["check","help","clear"].includes(id) && args.trim()) throw new Error("该命令无需参数。");
+    if (extra.has(id) && !["check","json","base64","sha256"].includes(id)) {
+      const pipeline=g.WBTerminal.parse(raw);
+      if (pipeline.stages.some(([cmd])=>!extra.has(cmd.toLowerCase()))) throw new Error("管道只能使用离线分析命令。");
+    }
+    return {id,args,definition:byName.get(id)};
+  }
+  function compile(template,values,origin) {
+    if (template.custom) return values[0];
+    const args = values.slice();
+    if (http.has(template.id)) {
+      if (!args[0].trim() || /\s/.test(args[0])) throw new Error("请输入单个 HTTP(S) 地址。");
+      if (/^\/(?!\/)/.test(args[0])) args[0] = origin+args[0];
+    }
+    if (template.group==="文件") {
+      if (template.id!=="ls" && !args[0].trim()) throw new Error("请填写文件名。");
+      for (let i=0;i<args.length;i++) {
+        if (!args[i] && template.id==="ls") continue;
+        args[i]="'"+args[i].replace(/['\\]/g,c=>"\\"+c)+"'";
+      }
+    }
+    return template.id+(args.length?" "+args.join(" "):"");
+  }
+  function validate(list) {
+    if (!Array.isArray(list) || list.length>80) throw new Error("仅支持包含至多 80 个模板的 JSON 数组。");
+    const names = new Set();
+    return list.map(entry=>{
+      if (!entry || typeof entry.title!=="string" || !entry.title.trim() || entry.title.length>50 ||
+          typeof entry.command!=="string" || entry.command.length>16384) throw new Error("请检查模板名称和命令长度。");
+      if (Object.keys(entry).some(key=>key!=="title"&&key!=="command")) throw new Error("只支持 title、command 两个字段。");
+      const title = entry.title.trim();
+      if (names.has(title)) throw new Error("模板重名 · "+title);
+      names.add(title);
+      parse(entry.command);
+      return {title,command:entry.command};
+    });
+  }
+  g.WBCatalog = {templates,groups,parse,compile,validate,http};
+})(typeof globalThis==="undefined"?window:globalThis);
+
+</script>
+<script>
+(function () {
+  "use strict";
+  const {$,button,icon,page,text,copy,toast,dock} = WB;
+  const {http,parse} = WBCatalog;
+  $("dock").innerHTML = `
+    <div class="term-head row">
+      <strong>${icon("SquareTerminal",17)} 终端</strong>
+      <div class="fill"></div>
+      <button id="term-output">输出</button><button id="term-history">历史</button>
+      ${button("copy-shell","Copy","复制输出","square")}
+      ${button("clear-shell","Trash2","清空输出","square")}
+      ${button("close-dock","PanelRight","收起终端","square")}
+    </div>
+    <div class="term-bar row"><span class="led"></span>分析终端<span class="fill"></span><span class="ellipsis" id="cwd">/workspace</span><button id="shell-help">帮助</button></div>
+    <div id="out" role="log" aria-live="polite" class="fill"></div>
+    <div id="past" class="fill" hidden></div>
+    <form id="shell-form">
+      <textarea rows="3" autocomplete="off" spellcheck="false" class="code" id="command" placeholder="输入 help 查看命令，↑ ↓ 翻阅历史" aria-label="Mini 命令"></textarea>
+      <div class="row">
+        <button type="button" id="clear-command">清空</button>
+        <button type="button" id="keep-command">存为模板</button>
+        <span class="fill"></span>
+        <button id="stop" hidden type="button">中止</button>
+        <button class="primary" id="run-command">${icon("Play",14)}执行 <small>Ctrl ↵</small></button>
+      </div>
+    </form>`;
+  page("logs",`
+    <div class="row"><input type="search" class="fill" id="filter-log" placeholder="过滤操作、时间或结果" aria-label="过滤日志">
+      <select id="log-status" aria-label="筛选状态"><option value="">全部状态</option><option value="ok">成功</option><option value="error">失败</option></select>
+    </div>
+    <div id="entries"></div>
+    <small>仅记录本页最近 40 次操作。点击记录查看当时的输出。</small>`,
+    button("copy-log","Copy","复制摘要","bare compact-action")+button("clear-log","Trash2","清空日志","compact-action"));
+  const history=[];
+  let cursor=0, draft="", active=false, inflight, bytes=0;
+  const printable = x => String(x).slice(0,65536)+(String(x).length>65536?"\n… 终端预览已截断":"");
+  const time = () => new Date().toLocaleTimeString("zh-CN",{hour12:false});
+  const screen=$("out"), input=$("command");
+  function tab(past) {
+    screen.hidden = past;
+    $("past").hidden = !past;
+    $("term-output").setAttribute("aria-current",String(!past));
+    $("term-history").setAttribute("aria-current",String(past));
+    if (!past) screen.scrollTop=screen.scrollHeight;
+  }
+  function print(item) {
+    const line=text("div","","line");
+    const meta=text("div","","row result-meta");
+    meta.append(text("span",item.at),text("b",item.title,"fill"),text("span",item.ok?"OK":"ERR",item.ok?"ok":"err"));
+    if (item.ms!=null) meta.append(text("span",item.ms+" ms"));
+    line.append(meta,text("pre",item.body,item.ok?"":"err"));
+    screen.append(line);
+    while (screen.childElementCount>history.length) screen.firstElementChild.remove();
+    screen.scrollTop=screen.scrollHeight;
+  }
+  function fillInput(value) {
+    dock(true,true);
+    input.value=value;
+    input.setSelectionRange(value.length,value.length);
+    tab(false);
+  }
+  function filtered() {
+    const q=$("filter-log").value.trim().toLowerCase(), status=$("log-status").value;
+    return history.filter(h=>(!status || status===(h.ok?"ok":"error")) &&
+      (!q || (h.at+" "+h.title+" "+h.body).toLowerCase().includes(q)));
+  }
+  function lists() {
+    for (const [node,items] of [[$("past"),history],[$("entries"),filtered()]]) {
+      node.replaceChildren();
+      if (!items.length) node.append(text("p","暂无匹配记录"));
+      for (const item of items) {
+        const row=text("button","","row log-entry");
+        row.append(text("span",item.at),text("b",item.title,"fill ellipsis"),
+          text("small",item.ms==null?"":item.ms+" ms"),text("strong",item.ok?"成功":"失败",item.ok?"ok":"err"));
+        row.title = "查看结果";
+        row.onclick=()=>{
+          dock(true);tab(false);
+          screen.replaceChildren();
+          print(item);
+          if (item.source) {input.value=item.source;cursor=0;}
+        };
+        node.append(row);
+      }
+    }
+  }
+  function record(title,body,ok=true,ms=null,source="") {
+    const item = {title,body:printable(body),ok,ms,source,at:time()};
+    history.unshift(item);
+    bytes+=item.body.length+source.length;
+    while (history.length>40 || bytes>1048576) {
+      const last=history.pop();
+      bytes-=last.body.length+last.source.length;
+    }
+    print(item);lists();cursor=0;
+  }
+  Object.assign(WB,{record,fillInput});
+  $("term-output").onclick = () => tab(false);
+  $("term-history").onclick = () => tab(true);
+  $("filter-log").oninput = $("log-status").onchange = lists;
+  $("clear-log").onclick = () => {
+    history.length=bytes=cursor=0;
+    screen.replaceChildren();lists();
+  };
+  $("copy-log").onclick = () => copy(filtered().map(h=>[h.at,h.title,h.ok?"成功":"失败",h.ms==null?"":h.ms+" ms"].join("\t")).join("\n"));
+  $("copy-shell").onclick = () => copy([...screen.children].map(row=>row.innerText).join("\n\n"));
+  $("clear-shell").onclick = () => {screen.replaceChildren();tab(false);};
+  $("close-dock").onclick = () => dock(false);
+  $("clear-command").onclick = () => {input.value="";input.focus();};
+  $("keep-command").onclick = () => WB.editTemplate(input.value);
+  $("stop").onclick = () => {if(inflight) inflight.cancel();};
+  tab(false);
+  lists();
+
+  function environment(args) {
+    const [area,format] = args.trim().split(/\s+/);
+    const pageData = [
+      ["页面来源",location.protocol==="file:"?"本地 HTML":location.origin],
+      ["窗口类型",window===window.top?"独立窗口":"嵌入页面"],
+      ["安全上下文",isSecureContext?"是":"否"],
+      ["当前视口",innerWidth+" × "+innerHeight],
+      ["页面语言",navigator.language]
+    ];
+    const storage = [
+      ["工作区",$("store-label").textContent],
+      ...WBMiniCore.capabilities().filter(x=>/IndexedDB|OPFS|WebCrypto|WebAssembly/.test(x.name))
+        .map(x=>[x.name.replace(" API",""),x.status.startsWith("API 存在")?"已提供":"未提供或受限"])
+    ];
+    const rows=area==="page"?pageData:area==="storage"?storage:pageData.concat(storage);
+    if (format==="json") return JSON.stringify(Object.fromEntries(rows),null,2);
+    return rows.map(([key,value])=>key+" ".repeat(Math.max(2,16-key.replace(/[^\x00-\xff]/g,"xx").length))+value).join("\n");
+  }
+  async function singleRequest({id,url,body}) {
+    const options={method:id==="ping"?"GET":id.toUpperCase(),max:65536};
+    if(id==="post"){
+      options.body=body;
+      options.headers={"Content-Type":"application/json"};
+    }
+    if(id==="ping") options.timeout=5000;
+    inflight=WBBridge.request(url,options);
+    $("stop").hidden=false;
+    const res=await inflight.promise;
+    const head="HTTP "+res.status+" · "+res.bytes+" B · "+res.ms+" ms";
+    let detail=res.text;
+    if(id==="ping") detail="收到响应头    "+res.firstByte+" ms\n读取完成      "+res.ms+" ms";
+    else if(id==="head") detail=res.headers.map(h=>h.join(": ")).join("\n");
+    else if(!res.truncated && /^[\s]*[[{]/.test(detail)) {
+      try {detail=JSON.stringify(JSON.parse(detail),null,2);} catch (_) {}
+    }
+    return {ok:res.ok,body:head+"\n"+detail+(res.truncated?"\n… 已截断":"")};
+  }
+  async function operate(command,source) {
+    const {id,args,definition}=command;
+    if (http.has(id)) return singleRequest(command);
+    if (definition && definition.transform) return {body:await WB.transforms[definition.transform](args)};
+    if (id==="env") return {body:environment(args)};
+    if (id==="check") {
+      const rows=await WB.selfCheck();
+      return {body:rows.map(r=>r.name.padEnd(16)+r.status+" "+r.reason).join("\n")};
+    }
+    if (id==="uri") {
+      const lines=WBAnalysis.batch(args).map(r=>[r.line,r.scheme,r.status,r.host,r.note]);
+      return {body:lines.map(r=>r.join("   ")).join("\n")};
+    }
+    if (id==="help") return {body:"浏览器命令\n"+WBCatalog.templates.map(t=>t.id.padEnd(12)+t.title).join("\n")+
+      "\n\n"+await WB.runMini("help")+"\n\nCtrl+K 搜索模板，Ctrl+Enter 执行，Shift+Enter 换行"};
+    const output=await WB.runMini(source,history.filter(h=>h.source).map(h=>h.source).reverse());
+    return {body:output,ok:!/^(用法：|文件不存在|文件已存在|路径无效|无效的工作区)/.test(output)};
+  }
+  async function run(source,title) {
+    if (!source.trim()) {toast("请先输入命令");return;}
+    if (active) {toast("请等待当前操作完成");return;}
+    dock(true);tab(false);
+    active=true;
+    $("run-command").disabled=true;
+    $("execute-template").disabled=true;
+    $("dock").classList.add("running");
+    const start=performance.now();
+    let label=title || "Mini Shell";
+    try {
+      const cmd=parse(source);
+      if (cmd.id==="clear") {screen.replaceChildren();return;}
+      label=title || (cmd.definition?cmd.definition.title:cmd.id);
+      const result=await operate(cmd,source);
+      record(label,result.body,result.ok!==false,Math.round(performance.now()-start),source);
+    } catch(e) {
+      record(label,e.message,false,Math.round(performance.now()-start),source);
+    } finally {
+      active=false;inflight=null;
+      $("stop").hidden=true;
+      $("run-command").disabled=false;
+      $("execute-template").disabled=false;
+      $("dock").classList.remove("running");
+    }
+  }
+  WB.run = run;
+  $("shell-help").onclick=()=>run("help","命令帮助");
+  $("shell-form").onsubmit = e=>{
+    e.preventDefault();
+    if (!input.value.trim()) {toast("请先输入命令");return;}
+    if (!active) {
+      const source=input.value;
+      input.value="";cursor=0;draft="";
+      run(source);
+    }
+  };
+  input.onkeydown = e=>{
+    if (e.isComposing) return;
+    if (e.ctrlKey && e.key.toLowerCase()==="l") {e.preventDefault();$("clear-shell").click();return;}
+    if (e.key==="Tab" && !e.shiftKey && input.value && input.selectionStart===input.value.length) {
+      const word=input.value.split(/[\s|]/).at(-1);
+      const prefix=input.value.slice(0,input.value.length-word.length);
+      const items=!prefix.trim() || prefix.trim().endsWith("|") ?
+        [...new Set([...WBTerminal.commands,...WBCatalog.templates.map(t=>t.id)])] : WB.completeFile();
+      const matches=items.filter(v=>v.startsWith(word));
+      if (matches.length) {
+        e.preventDefault();
+        if (matches.length===1) input.value=prefix+(/[\s|>]/.test(matches[0])?JSON.stringify(matches[0]):matches[0])+" ";
+        else toast(matches.slice(0,10).join("  ·  "));
+      }
+      return;
+    }
+    if (e.key==="Enter" && !e.shiftKey && (!input.value.includes("\n") || e.ctrlKey || e.metaKey)) {
+      e.preventDefault();e.stopPropagation();$("run-command").click();return;
+    }
+    if (!["ArrowUp","ArrowDown"].includes(e.key) || e.shiftKey ||
+        (input.value.includes("\n") && !e.altKey)) return;
+    const lines=history.filter(h=>h.source);
+    if (!lines.length) return;
+    e.preventDefault();
+    if (!cursor) draft=input.value;
+    cursor=Math.min(lines.length,Math.max(0,cursor+(e.key==="ArrowUp"?1:-1)));
+    input.value=cursor?lines[cursor-1].source:draft;
+  };
+  WB.storageReady.then(()=>{
+    if (!history.length) record("运行环境概览",environment("all text"));
+  });
+})();
+
+</script>
+<script>
+(function () {
+  "use strict";
+  const { $, text, icon, button, save, load, show, toast, modal, close } = WB;
+  const { groups,templates,compile,validate,http,parse } = WBCatalog;
+  const root=$("page-commands");
+  root.innerHTML=`
+    <div class="cmd-head stack">
+      <div class="row">
+        <label class="cmd-search row fill">${icon("Search",16)}
+          <input class="fill" id="cmd-search" type="search" placeholder="搜索命令名称、标签或内容" aria-label="搜索命令">
+          <kbd>Ctrl K</kbd>
+        </label>
+        ${button("cmd-new","Plus","新建","primary")}
+        ${button("cmd-io","ArrowLeftRight","JSON")}
+      </div>
+      <div class="row" id="cmd-groups"></div>
+    </div>
+    <div class="cmd-split fill">
+      <div id="cmd-list" aria-label="命令列表"></div>
+      <p id="cmd-empty" hidden>可切换分类或清空搜索条件。</p>
+      <div id="inspector" class="stack">
+        <div class="row">
+          <button id="back-list" class="square bare" title="返回命令列表">${icon("ArrowLeft")}</button>
+          <h1 class="fill" id="cmd-title"></h1>
+          ${button("favorite","Star","收藏","bare")}
+        </div>
+        <p id="cmd-desc"></p>
+        <div class="row"><span class="tag" id="category"></span><span class="tag" id="scope"></span></div>
+        <div class="row" id="custom-controls">${button("cmd-edit","SquarePen","编辑")}${button("cmd-remove","Trash2","删除")}</div>
+        <div id="fields" class="stack"></div>
+        <div id="preview-label" class="row"><strong class="fill">命令预览</strong>${button("copy-preview","Copy","复制","bare")}</div>
+        <pre id="cmd-preview" class="code"></pre>
+        <div class="row wrap" id="cmd-actions">
+          <button class="primary" id="execute-template">${icon("Play",15)}执行 <small>Ctrl ↵</small></button>
+          ${button("fill-terminal","ArrowRightToLine","填入终端")}
+          ${button("save-template","Save","另存为","bare")}
+        </div>
+        <div class="row" id="cmd-links"><button class="bare" id="advanced"></button><span class="fill"></span><button class="bare" id="reset-fields">重置参数</button></div>
+      </div>
+    </div>`;
+
+  const query=$("cmd-search"), list=$("cmd-list"), inspector=$("inspector");
+  const drafts=new Map(), favorites=new Set(Array.isArray(load("stars"))?load("stars"):[]);
+  let saved=[], category="全部", current=templates[0], origin=WBBridge.LOCAL;
+  try { saved=validate(load("recipes")||[]); } catch (_) {toast("模板数据异常，本次已跳过读取");}
+  const custom = entry => ({
+    title:entry.title,desc:"浏览器中保存的模板",group:"自定义",custom:true,id:"local:"+entry.title,icon:"SquareTerminal",
+    fields:[{type:"area",label:"命令内容",value:entry.command}]
+  });
+  function persist(key,value) {
+    if (!save(key,value)) toast("当前存储不可用，修改仅在本页生效。");
+  }
+  function toggle(id) {
+    if (favorites.has(id)) favorites.delete(id);else favorites.add(id);
+    persist("stars",[...favorites]);
+    if (category==="收藏") search();
+    else {drawList();syncFavorite();}
+  }
+  function syncFavorite() {
+    const liked=favorites.has(current.id);
+    $("favorite").setAttribute("aria-pressed",String(liked));
+    $("favorite").querySelector("span").textContent=liked?"已收藏":"收藏";
+  }
+  function all() {return saved.map(custom).concat(templates);}
+  function drawList() {
+    const term=query.value.trim().toLowerCase();
+    const rows=all().filter(t=>(category==="全部" || category===t.group || category==="收藏"&&favorites.has(t.id)) &&
+      [t.id,t.title,t.group,t.desc,...t.fields.map(f=>f.value)].join(" ").toLowerCase().includes(term));
+    list.replaceChildren();
+    $("cmd-groups").querySelectorAll("button").forEach(b=>{
+      b.setAttribute("aria-current",String(b.dataset.group===category));
+    });
+    inspector.hidden=!rows.length;
+    $("cmd-empty").hidden=!!rows.length;
+    if (!rows.length) list.append(text("p",category==="收藏"?"暂无匹配的收藏":"没有匹配的命令"));
+    for (const t of rows) {
+      const row=text("div","","row cmd-row");
+      row.classList.toggle("chosen",t.id===current.id);
+      const choose=text("button","","fill cmd-select");
+      choose.innerHTML=icon(t.icon,17);
+      const caption=text("span","","fill");
+      caption.append(text("b",t.title,"ellipsis"),text("small",t.desc,"ellipsis"));
+      choose.append(caption);
+      choose.title=t.desc;
+      choose.dataset.key=t.id;
+      choose.setAttribute("aria-current",String(t.id===current.id));
+      choose.onclick=()=>select(t,true);
+      const star=text("button","","square bare star");
+      star.innerHTML=icon("Star",15);
+      star.title=favorites.has(t.id)?"取消收藏":"收藏";
+      star.setAttribute("aria-label",star.title+" "+t.title);
+      star.setAttribute("aria-pressed",String(favorites.has(t.id)));
+      star.onclick=()=>toggle(t.id);
+      row.append(choose,star);list.append(row);
+    }
+    return rows;
+  }
+  list.onkeydown=e=>{
+    if (!["ArrowUp","ArrowDown"].includes(e.key)) return;
+    const row=e.target.closest(".cmd-row");
+    if (!row) return;
+    e.preventDefault();
+    const next=e.key==="ArrowUp"?row.previousElementSibling:row.nextElementSibling;
+    if (next) next.querySelector(".cmd-select").focus();
+  };
+  function select(t,expand=false) {
+    current=t;
+    if (expand) root.classList.add("inspecting");
+    drawList();syncFavorite();
+    $("cmd-title").textContent=t.title;
+    $("cmd-desc").textContent=t.desc;
+    $("category").textContent=t.group;
+    $("custom-controls").hidden=!t.custom;
+    $("fields").replaceChildren();
+    $("fields").hidden=!t.fields.length;
+    const values=drafts.get(t.id);
+    t.fields.forEach((f,i)=>{
+      const label=text("label",f.label,"stack");
+      const el=document.createElement(f.type==="select"?"select":f.type==="area"?"textarea":"input");
+      if (f.options) for(const [key,caption] of f.options) el.add(new Option(caption,key));
+      if (f.type==="area") el.rows=5;
+      if (f.type!=="select") el.className="mono";
+      el.spellcheck=false;
+      el.value=values?values[i]:f.type==="url"?origin+f.value:f.value;
+      el.setAttribute("aria-label",f.label);
+      label.append(el);
+      $("fields").append(label);
+    });
+    const advanced = http.has(t.id)?"http":t.transform?"codec":t.id==="uri"?"uri":t.id==="check"?"diagnostics":t.group==="文件"?"files":"";
+    $("advanced").hidden=!advanced;
+    $("advanced").textContent=({http:"打开请求编辑器",codec:"打开文本工具",uri:"打开协议检查",diagnostics:"查看自检详情",files:"打开文件区"})[advanced]||"";
+    $("advanced").onclick=()=>{
+      const vals=readFields();
+      if (advanced==="http") {
+        const url=/^\/(?!\/)/.test(vals[0])?origin+vals[0]:vals[0];
+        WB.useRequest(url,t.id==="ping"?"GET":t.id.toUpperCase(),vals[1]||"");return;
+      }
+      if (advanced==="codec") {
+        $("transform").value=t.transform;
+        $("codec-input").value=vals[0];$("codec-input").oninput();
+      }
+      if (advanced==="uri") {$("uris").value=vals[0];$("uris").oninput();}
+      show(advanced);
+    };
+    $("reset-fields").hidden=!t.fields.length;
+    inspector.scrollTop=0;
+    preview();
+  }
+  const readFields=()=>Array.from($("fields").querySelectorAll("input,textarea,select"),el=>el.value);
+  function preview() {
+    const output=$("cmd-preview");
+    try {
+      const value=compile(current,readFields(),origin);
+      const {id}=parse(value);
+      output.textContent=value;
+      output.classList.remove("bad");
+      $("scope").textContent=http.has(id)?"HTTP · 单次请求":"纯前端";
+      return value;
+    } catch(e) {
+      output.textContent=e.message;output.classList.add("bad");$("scope").textContent="待检查";
+      return "";
+    }
+  }
+  $("fields").oninput=()=>{
+    drafts.set(current.id,readFields());preview();
+  };
+  $("reset-fields").onclick=()=>{drafts.delete(current.id);select(current);};
+  $("back-list").onclick=()=>root.classList.remove("inspecting");
+  $("favorite").onclick=()=>toggle(current.id);
+  for (const group of groups) {
+    const b=text("button",group);
+    b.dataset.group=group;
+    b.onclick=()=>{category=group;search();};
+    $("cmd-groups").append(b);
+  }
+  function search() {
+    root.classList.remove("inspecting");
+    list.scrollTop=0;
+    const rows=drawList();
+    if (rows.length && !rows.some(item=>item.id===current.id)) select(rows[0]);
+    else syncFavorite();
+  }
+  query.oninput=search;
+  query.onkeydown=e=>{
+    if (e.key==="Enter" && !e.isComposing && !e.ctrlKey && !e.metaKey) {
+      const first=list.querySelector(".cmd-select");
+      if (first) first.click();
+    }
+  };
+  $("execute-template").onclick=()=>{
+    const value=preview();
+    if (value) WB.run(value,current.title);
+  };
+  $("fill-terminal").onclick=()=>{const value=preview();if(value)WB.fillInput(value);};
+  $("copy-preview").onclick=()=>{const value=preview();if(value)WB.copy(value);};
+  function replaceCustom(next,selected) {
+    saved=validate(next);
+    persist("recipes",saved);
+    query.value="";category="自定义";list.scrollTop=0;
+    close();
+    if (selected) select(custom(selected),true);
+    else if (saved.length) select(custom(saved[0]));
+    else {category="全部";select(templates[0]);root.classList.remove("inspecting");}
+  }
+  function editTemplate(value,entry) {
+    modal(entry?"编辑模板":"新建模板",`<div class="stack editor-form">
+      <label>名称<input id="new-name" maxlength="50" placeholder="例如 项目自检"></label>
+      <label>命令<textarea class="code" rows="5" id="new-source" spellcheck="false" placeholder="例如 check"></textarea></label>
+      <small>只支持 help 中的浏览器命令。模板会在浏览器中明文保存，请勿填写密钥或密码。</small>
+      <p id="new-error" class="bad"></p>
+      <div class="row end"><button id="new-save" class="primary">保存模板</button></div></div>`);
+    $("new-name").value=entry?entry.title:"";
+    $("new-source").value=value;
+    $("new-name").focus();
+    $("new-save").onclick=()=>{
+      try {
+        const row={title:$("new-name").value.trim(),command:$("new-source").value};
+        const next=validate([row,...saved.filter(x=>!entry || entry.title!==x.title)]);
+        if (entry) {
+          drafts.delete(entry.id);
+          if (favorites.delete(entry.id)) {favorites.add(custom(row).id);persist("stars",[...favorites]);}
+        }
+        replaceCustom(next,row);
+      } catch (e) {$("new-error").textContent=e.message;}
+    };
+  }
+  WB.editTemplate=editTemplate;
+  $("cmd-new").onclick=()=>editTemplate("");
+  $("save-template").onclick=()=>editTemplate(preview());
+  $("cmd-edit").onclick=()=>editTemplate(readFields()[0],current);
+  $("cmd-remove").onclick=()=>{
+    modal("删除模板？",'<p id="removing"></p><div class="row end"><button id="delete-template">确认删除</button></div>');
+    $("removing").textContent=current.title;
+    $("delete-template").onclick=()=>{
+      drafts.delete(current.id);favorites.delete(current.id);persist("stars",[...favorites]);
+      replaceCustom(saved.filter(item=>item.title!==current.title));
+    };
+  };
+  $("cmd-io").onclick=()=>{
+    modal("自定义模板 · JSON",`<p>复制现有模板，或粘贴含 title 和 command 的数组追加导入。重名或无效时整批取消。</p>
+      <textarea rows="9" id="template-json" class="code" aria-label="模板 JSON" spellcheck="false"></textarea>
+      <p class="bad" id="import-error"></p>
+      <div class="row end"><button id="select-json">全选</button><button id="import" class="primary">追加导入</button></div>`);
+    $("template-json").value=JSON.stringify(saved,null,2);
+    $("select-json").onclick=()=>$("template-json").select();
+    $("import").onclick=()=>{
+      try {
+        const batch=validate(JSON.parse($("template-json").value));
+        if(!batch.length)throw new Error("没有可导入的模板。");
+        replaceCustom([...batch,...saved],batch[0]);
+      } catch(e) {$("import-error").textContent=e.message;}
+    };
+  };
+  document.addEventListener("keydown",e=>{
+    if (WB.busy || e.isComposing || !(e.ctrlKey||e.metaKey)) return;
+    if (e.key.toLowerCase()==="k") {
+      e.preventDefault();show("commands");root.classList.remove("inspecting");query.select();query.focus();
+    }
+    if (e.key==="Enter" && WB.current==="commands" && inspector.getClientRects().length &&
+        (e.target===document.body || root.contains(e.target)) && e.target!==query) {
+      e.preventDefault();$("execute-template").click();
+    }
+  });
+  WB.setTarget = value=>{
+    if (origin===value) return;
+    const old=origin;origin=value;
+    for(const t of templates.filter(t=>http.has(t.id))) {
+      const values=drafts.get(t.id);
+      if (values && values[0]===old+t.fields[0].value) values[0]=value+t.fields[0].value;
+    }
+    if(http.has(current.id)) select(current);
+  };
+  select(current);
 })();
 
 </script>
@@ -2577,11 +3384,9 @@ window.WBIcons = {
   };
   const miniOnly = new URLSearchParams(location.search).get("mode")==="mini";
   let prefs = load("profile") || {};
-  let target, session, switchOnSuccess = false;
+  let target, session, manual=false, editing=false;
   try { target = resolveTarget(prefs,env); }
   catch (_) { prefs = {};target = resolveTarget({},env); }
-  const initialInteraction = () => { switchOnSuccess = false; };
-  for (const kind of ["pointerdown","keydown","input"]) document.addEventListener(kind,initialInteraction,true);
 
   page("overview",`
     <div class="server-top row wrap">
@@ -2636,7 +3441,10 @@ window.WBIcons = {
       simulation = op;
       $("mock-result").textContent = "正在等待响应…";
       const res = await op.promise;
-      if (simulation===op) $("mock-result").textContent = "HTTP "+res.status+" · "+res.ms+" ms\n\n"+(res.text || "（无响应体）");
+      if (simulation===op) {
+        $("mock-result").textContent = "HTTP "+res.status+" · "+res.ms+" ms\n\n"+(res.text || "（无响应体）");
+        WB.record("响应模拟",$("mock-result").textContent,res.ok,res.ms);
+      }
     } catch (err) { $("mock-result").textContent = err.message; }
     finally { simulation = null; $("mock-run").disabled = false; }
   };
@@ -2656,7 +3464,12 @@ window.WBIcons = {
     $("profile").textContent = target.label;
     $("host-address").textContent = new URL(target.origin).host;
     $("settings").title = "连接设置 · "+target.origin;
-    $("host-title").textContent = ready?"已连接服务":"连接设置";
+    if (!editing) $("quick-url").value=target.origin;
+    WB.setTarget(target.origin);
+    for (const id of ["auto","pc","mumu"]) {
+      $("pick-"+id).setAttribute("aria-current",String(!editing && (prefs.mode||"auto")===id));
+    }
+    $("quick-connect").textContent=checking?"取消":ready && !editing?"刷新":"连接";
     $("service-name").textContent = ready?"Web Bridge · "+health.version:checking?"正在检查服务":"服务未连接";
     $("service-desc").textContent = ready?"健康检查通过":next.error || (checking?"正在等待健康响应…":"浏览器工具箱可独立使用。");
     const details = [["目标",target.label],["服务地址",next.origin],["自动连接",miniOnly?"本次跳过":prefs.auto===false?"关闭":"开启"]];
@@ -2680,22 +3493,58 @@ window.WBIcons = {
     if (!ready && simulation) simulation.cancel();
     WB.defaultURL(target.origin+"/api/health");
     WB.pingDefault(target.origin+"/api/health");
-    if (ready && switchOnSuccess && !WB.busy) show("overview");
-    if (!checking) switchOnSuccess = false;
+    if (!checking && manual) {
+      if (ready || next.error) WB.record("服务连接 · "+new URL(next.origin).host,ready?"Web Bridge "+health.version+" · "+health.capabilities.join(", "):next.error,ready,next.ms);
+      manual=false;
+    }
   }
   const connection = connector(request,update);
-  function connect(jump) {
-    switchOnSuccess = jump;
+  function connect(userAction=true) {
+    manual=userAction;
     connection.connect(target.origin);
   }
   function disconnect() {
     connection.stop();
     update({state:"idle",origin:target.origin});
   }
-  $("retry").onclick = () => connect(false);
+  function useTarget(config,now) {
+    const selected=resolveTarget(config,env);
+    const moved=selected.origin!==target.origin;
+    editing=false;
+    prefs=config;
+    target=selected;
+    const stored=save("profile",prefs);
+    if (moved || session.state==="checking") disconnect();
+    if (now) connect();
+    else update(session);
+    if (!stored) toast("无法持久保存，本次页面内有效。");
+    return stored;
+  }
+  for (const id of ["auto","pc","mumu"]) {
+    $("pick-"+id).onclick=()=>useTarget({...prefs,mode:id},false);
+  }
+  $("quick-url").oninput=()=>{
+    editing=true;
+    if (session.state==="checking") disconnect();
+    $("quick-connect").textContent="连接";
+    for (const id of ["auto","pc","mumu"]) $("pick-"+id).setAttribute("aria-current","false");
+  };
+  $("quick-url").onkeydown=e=>{
+    if (e.key==="Escape") {editing=false;update(session);$("quick-url").blur();}
+  };
+  $("quick-form").onsubmit=e=>{
+    e.preventDefault();
+    if (session.state==="checking") {disconnect();return;}
+    if (!editing) {connect();return;}
+    try {
+      const url=originFor($("quick-url").value);
+      const mumu=prefs.mode==="mumu" || (prefs.mode!=="custom" && target.label==="MuMu 宿主机");
+      useTarget(mumu?{...prefs,mode:"mumu",mumu:url}:{...prefs,mode:"custom",custom:url},true);
+    } catch(err) { toast(err.message);$("quick-url").focus(); }
+  };
+  $("retry").onclick = () => { editing=false;connect(); };
   $("detach").onclick = () => { disconnect(); $("mini-tab").click(); };
   function settings() {
-    if ($("app").classList.contains("open")) $("scrim").click();
     modal("连接设置",`
       <div class="stack" id="config">
         <label for="mode">运行环境</label>
@@ -2729,15 +3578,10 @@ window.WBIcons = {
     }
     function apply(now) {
       try {
-        const config = read(), selected = resolveTarget(config,env);
-        const moved = selected.origin!==target.origin;
-        prefs = config;target = selected;
-        const stored = save("profile",prefs);
+        const stored=useTarget(read(),now);
         close();
-        if (moved) disconnect();
-        else if (!now) update(session);
-        if (now) {show("overview");connect(false);}
-        if (!stored || !now) toast(stored?"连接设置已保存":"无法持久保存，本次页面内有效");
+        if (now) show("overview");
+        else if (stored) toast("连接设置已保存");
       } catch (e) { if ($("cfg-error")) $("cfg-error").textContent = e.message; }
     }
     $("config").oninput = preview;
@@ -2746,8 +3590,9 @@ window.WBIcons = {
     preview();
   }
   $("connection").onclick = $("settings").onclick = $("edit-host").onclick = settings;
-  if (!miniOnly && prefs.auto!==false) connect(true);
+  if (!miniOnly && prefs.auto!==false) connect(false);
   else disconnect();
+  if (new URLSearchParams(location.search).get("mode")==="full") show("overview");
 })();
 
 </script>
